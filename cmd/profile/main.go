@@ -64,8 +64,12 @@ func workload(metricCount, rounds int) (*storage.MemStorage, error) {
 	const batchSize = 100
 	bodies := make([][]byte, 0, (metricCount+batchSize-1)/batchSize)
 	for start := 0; start < metricCount; start += batchSize {
+		end := start + batchSize
+		if end > metricCount {
+			end = metricCount
+		}
 		batch := make([]model.Metrics, 0, batchSize)
-		for i := start; i < min(start+batchSize, metricCount); i++ {
+		for i := start; i < end; i++ {
 			metric := model.Metrics{ID: fmt.Sprintf("Metric%05d", i)}
 			if i%2 == 0 {
 				value := float64(i) + 0.5

@@ -72,7 +72,7 @@ func BenchmarkAgentSendBatch(b *testing.B) {
 				ctx := context.Background()
 				b.ReportAllocs()
 				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
+				for b.Loop() {
 					if err := agent.sendPayload(ctx, "/updates/", metrics); err != nil {
 						b.Fatal(err)
 					}

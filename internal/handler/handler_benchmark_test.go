@@ -108,7 +108,7 @@ func benchmarkHTTP(b *testing.B, server *MetricsServer, method, path string, pay
 		b.SetBytes(int64(len(payload)))
 	}
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		reader.Reset(payload)
 		req.Body = body
 		req.ContentLength = int64(len(payload))

@@ -1,3 +1,5 @@
+// Command server runs the metrics HTTP API with in-memory, file-backed, or
+// PostgreSQL storage, optional HMAC signatures, and optional audit delivery.
 package main
 
 import (
@@ -133,14 +135,14 @@ func main() {
 	if auditSettings.URL != "" {
 		observer, err := audit.NewHTTPObserver(auditSettings.URL)
 		if err != nil {
-			log.Fatalf("cannot initialize HTTP audit receiver: %v", err)
+			logger.Fatal("cannot initialize HTTP audit receiver", zap.Error(err))
 		}
 		auditObservers = append(auditObservers, observer)
 	}
 	if auditSettings.File != "" {
 		observer, err := audit.NewFileObserver(auditSettings.File)
 		if err != nil {
-			log.Fatalf("cannot initialize file audit receiver: %v", err)
+			logger.Fatal("cannot initialize file audit receiver", zap.Error(err))
 		}
 		defer func() {
 			if err := observer.Close(); err != nil {
@@ -176,21 +178,21 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	go func() {
-		log.Printf("Starting metrics server on %s", *addr)
+		logger.Info("Starting metrics server", zap.String("address", *addr))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed to start: %v", err)
+			logger.Fatal("Server failed to start", zap.Error(err))
 		}
 	}()
 
 	<-quit
-	log.Println("Shutting down server...")
+	logger.Info("Shutting down server...")
 	cancelRequests()
 
 	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelShutdown()
 
 	if err := srv.Shutdown(shutdownContext); err != nil {
-		log.Printf("Server forced to shutdown: %v", err)
+		logger.Error("Server forced to shutdown", zap.Error(err))
 	}
 
 	if memStore != nil {
@@ -198,9 +200,9 @@ func main() {
 	}
 	if database != nil {
 		if err := database.Close(); err != nil {
-			log.Printf("cannot close database connection: %v", err)
+			logger.Error("cannot close database connection", zap.Error(err))
 		}
 	}
 
-	log.Println("Server exited properly")
+	logger.Info("Server exited properly")
 }

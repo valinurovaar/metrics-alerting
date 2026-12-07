@@ -1,3 +1,5 @@
+// Command agent periodically collects Go runtime and host metrics and sends
+// compressed JSON batches to the metrics server with optional HMAC signatures.
 package main
 
 import (

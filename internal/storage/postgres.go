@@ -10,15 +10,25 @@ import (
 	"metrics-alerting/internal/retry"
 )
 
+// PostgresStorage stores metrics in PostgreSQL using an existing database pool.
+// Operations retry connection errors up to three times, waiting 1, 3, and 5
+// seconds between attempts, unless the context is canceled. Failed batch commits
+// are not retried because their outcome may be unknown.
 type PostgresStorage struct {
 	database    *sql.DB
 	retryPolicy retry.Policy
 }
 
+// NewPostgresStorage returns a store backed by database.
+// The caller must prepare the schema and remains responsible for closing the
+// database pool. The constructor does not connect or run migrations.
 func NewPostgresStorage(database *sql.DB) *PostgresStorage {
 	return &PostgresStorage{database: database}
 }
 
+// Update validates metric, then replaces its gauge value or adds its counter
+// delta with an upsert. Connection errors are retried according to the store's
+// retry policy; validation and other database errors are returned immediately.
 func (s *PostgresStorage) Update(ctx context.Context, metric *model.Metrics) error {
 	if err := validateMetric(metric); err != nil {
 		return err
@@ -28,6 +38,11 @@ func (s *PostgresStorage) Update(ctx context.Context, metric *model.Metrics) err
 	}, retry.IsPostgresConnectionError)
 }
 
+// UpdateBatch validates all metrics and applies the batch in one transaction.
+// It orders row updates by type and ID to reduce deadlocks, preserving the input
+// order for repeated metrics. An empty batch is a no-op. Connection errors
+// before commit are retried; a commit error is returned without retry because
+// the transaction's outcome may be unknown.
 func (s *PostgresStorage) UpdateBatch(ctx context.Context, metrics []model.Metrics) error {
 	for i := range metrics {
 		if err := validateMetric(&metrics[i]); err != nil {
@@ -108,6 +123,8 @@ func updatePostgres(ctx context.Context, executor sqlExecutor, metric *model.Met
 	return errors.New("invalid metric type")
 }
 
+// GetMetric reads the metric identified by id and mType, retrying connection
+// errors. A missing row is reported as (nil, false, nil).
 func (s *PostgresStorage) GetMetric(ctx context.Context, id string, mType string) (*model.Metrics, bool, error) {
 	var metric *model.Metrics
 	var found bool
@@ -146,6 +163,8 @@ func (s *PostgresStorage) getMetricOnce(ctx context.Context, id string, mType st
 	return metric, true, nil
 }
 
+// GetAllMetrics reads all metrics into a new map keyed by "type:id", retrying
+// connection errors. It returns query, scan, or row iteration errors.
 func (s *PostgresStorage) GetAllMetrics(ctx context.Context) (map[string]*model.Metrics, error) {
 	var metrics map[string]*model.Metrics
 	err := s.retryPolicy.Do(ctx, func() error {

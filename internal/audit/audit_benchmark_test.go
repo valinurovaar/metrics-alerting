@@ -51,7 +51,7 @@ func BenchmarkDispatcherNotify(b *testing.B) {
 				dispatcher := NewDispatcher(observers...)
 				b.ReportAllocs()
 				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
+				for b.Loop() {
 					if err := dispatcher.Notify(ctx, sample.event); err != nil {
 						b.Fatal(err)
 					}
@@ -81,7 +81,7 @@ func BenchmarkFileObserverNotify(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(data) + 1))
 			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				if err := observer.Notify(ctx, sample.event); err != nil {
 					b.Fatal(err)
 				}
@@ -119,7 +119,7 @@ func BenchmarkHTTPObserverNotify(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(len(data)))
 			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
+			for b.Loop() {
 				if err := observer.Notify(ctx, sample.event); err != nil {
 					b.Fatal(err)
 				}
