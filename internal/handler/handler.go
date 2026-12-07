@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
+	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/model"
 	"metrics-alerting/internal/storage"
 )
@@ -22,6 +24,7 @@ type MetricsServer struct {
 	logger   *zap.Logger
 	database DatabasePinger
 	key      string
+	auditor  audit.Observer
 }
 
 type DatabasePinger interface {
@@ -75,6 +78,36 @@ func (s *MetricsServer) SetKey(key string) {
 	s.key = key
 }
 
+// SetAuditor configures audit delivery before the server starts accepting requests.
+// A nil observer disables auditing.
+func (s *MetricsServer) SetAuditor(observer audit.Observer) {
+	s.auditor = observer
+}
+
+func (s *MetricsServer) auditMetrics(r *http.Request, metrics []model.Metrics) {
+	if s.auditor == nil || len(metrics) == 0 {
+		return
+	}
+
+	metricIDs := make([]string, len(metrics))
+	for i, metric := range metrics {
+		metricIDs[i] = metric.ID
+	}
+	ipAddress, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ipAddress = r.RemoteAddr
+	}
+	event := audit.Event{
+		TS:        time.Now().Unix(),
+		Metrics:   metricIDs,
+		IPAddress: ipAddress,
+	}
+	// Stored metrics still need an audit event if the client disconnects.
+	if err := s.auditor.Notify(context.WithoutCancel(r.Context()), event); err != nil {
+		s.logger.Error("failed to deliver audit event", zap.Error(err))
+	}
+}
+
 func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Request) {
 	var metrics []model.Metrics
 	decoder := json.NewDecoder(r.Body)
@@ -104,6 +137,7 @@ func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "failed to update metrics", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, metrics)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("{}"))
@@ -167,6 +201,7 @@ func (s *MetricsServer) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to update metric", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, []model.Metrics{*metric})
 
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
@@ -205,6 +240,7 @@ func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, "failed to update metric", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, []model.Metrics{metric})
 
 	w.Header().Set("Content-Type", "application/json")
 
