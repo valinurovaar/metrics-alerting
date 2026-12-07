@@ -12,11 +12,15 @@ import (
 )
 
 // HTTPObserver sends audit events as JSON POST requests.
+// Use NewHTTPObserver to initialize it.
 type HTTPObserver struct {
 	url    string
 	client *http.Client
 }
 
+// NewHTTPObserver creates an observer for an absolute HTTP or HTTPS address.
+// Its client uses a five-second timeout and does not follow redirects.
+// Invalid URLs, unsupported schemes, and missing host names cause an error.
 func NewHTTPObserver(address string) (*HTTPObserver, error) {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -36,6 +40,9 @@ func NewHTTPObserver(address string) (*HTTPObserver, error) {
 	}, nil
 }
 
+// Notify sends event to the configured URL as an application/json POST using ctx
+// for cancellation and deadlines. Only 2xx responses count as success; transport
+// errors and other status codes are returned without retrying the request.
 func (o *HTTPObserver) Notify(ctx context.Context, event Event) error {
 	data, err := json.Marshal(event)
 	if err != nil {

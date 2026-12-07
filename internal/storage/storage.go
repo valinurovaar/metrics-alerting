@@ -14,18 +14,31 @@ import (
 	"metrics-alerting/internal/model"
 )
 
+// Storage stores metrics identified by their type and ID.
+// Gauge updates replace the previous value; counter updates add to the total.
 type Storage interface {
+	// Update validates and stores one metric.
 	Update(ctx context.Context, metric *model.Metrics) error
+	// UpdateBatch validates all metrics before applying the batch.
 	UpdateBatch(ctx context.Context, metrics []model.Metrics) error
+	// GetMetric returns a detached metric and whether it exists.
+	// A missing metric is reported as (nil, false, nil).
 	GetMetric(ctx context.Context, id string, mType string) (*model.Metrics, bool, error)
+	// GetAllMetrics returns detached metrics keyed by "type:id".
 	GetAllMetrics(ctx context.Context) (map[string]*model.Metrics, error)
 }
 
+// PersistenceConfig configures JSON file persistence for MemStorage.
 type PersistenceConfig struct {
+	// FilePath is the snapshot path. An empty path defaults to "metrics.json".
 	FilePath string
 
+	// Restore loads an existing snapshot when the storage is created.
+	// A missing snapshot is treated as an empty store.
 	Restore bool
 
+	// StoreInterval is the delay between background saves. Zero or a negative
+	// duration saves synchronously after every successful in-memory update.
 	StoreInterval time.Duration
 }
 
@@ -85,6 +98,9 @@ func memoryMetricKey(mType, id string) memMetricKey {
 	return memMetricKey{mType: mType, id: id}
 }
 
+// MemStorage is a concurrency-safe metric store with optional file persistence.
+// Use NewMemStorage or NewPersistentMemStorage to initialize it.
+// Stored metrics and returned snapshots do not share caller-owned pointers.
 type MemStorage struct {
 	mu      sync.RWMutex
 	saveMu  sync.Mutex
@@ -98,12 +114,17 @@ type MemStorage struct {
 	wg       sync.WaitGroup
 }
 
+// NewMemStorage returns an empty metric store with file persistence disabled.
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
 		metrics: make(map[memMetricKey]metricValue),
 	}
 }
 
+// NewPersistentMemStorage creates a metric store with JSON file persistence.
+// It restores an existing snapshot if configured and returns any restore error.
+// A positive StoreInterval starts background saves whose errors are ignored.
+// Call Close to stop background saves and attempt a final snapshot.
 func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	if cfg.FilePath == "" {
 		cfg.FilePath = "metrics.json"
@@ -134,6 +155,9 @@ func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	return s, nil
 }
 
+// Update validates metric and checks ctx before replacing a gauge value or
+// adding a counter delta. A synchronous save error is returned after the
+// in-memory change and does not roll it back.
 func (s *MemStorage) Update(ctx context.Context, metric *model.Metrics) error {
 	if err := validateMetric(metric); err != nil {
 		return err
@@ -150,6 +174,10 @@ func (s *MemStorage) Update(ctx context.Context, metric *model.Metrics) error {
 	return nil
 }
 
+// UpdateBatch validates the entire batch and checks ctx before changing metrics.
+// Updates are applied in slice order under one lock, so readers cannot observe
+// a partially applied batch. An empty batch is a no-op. A synchronous save error
+// is returned after the in-memory changes and does not roll them back.
 func (s *MemStorage) UpdateBatch(ctx context.Context, metrics []model.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -192,6 +220,9 @@ func (s *MemStorage) updateLocked(metric *model.Metrics) {
 	s.metrics[key] = value
 }
 
+// GetMetric returns a detached snapshot of the metric identified by id and mType.
+// It returns (nil, false, nil) if the metric does not exist, or ctx.Err() if the
+// context is already canceled.
 func (s *MemStorage) GetMetric(ctx context.Context, id string, mType string) (*model.Metrics, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -209,6 +240,9 @@ func (s *MemStorage) GetMetric(ctx context.Context, id string, mType string) (*m
 	return metric.snapshot(key), true, nil
 }
 
+// GetAllMetrics returns a detached snapshot keyed by "type:id".
+// Changes to the returned map or metrics do not affect the store.
+// It returns ctx.Err() if the context is already canceled.
 func (s *MemStorage) GetAllMetrics(ctx context.Context) (map[string]*model.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -225,6 +259,9 @@ func (s *MemStorage) GetAllMetrics(ctx context.Context) (map[string]*model.Metri
 	return result, nil
 }
 
+// Save writes a JSON snapshot sorted by metric type and ID through a temporary
+// file, then renames it over the configured snapshot path. It returns encoding
+// or filesystem errors and is a no-op when file persistence is disabled.
 func (s *MemStorage) Save() error {
 	if s.path == "" {
 		return nil
@@ -306,6 +343,8 @@ func (s *MemStorage) Save() error {
 	return nil
 }
 
+// Close stops background saves, waits for them to finish, and attempts a final
+// snapshot. Final save errors are ignored; use Save to check persistence errors.
 func (s *MemStorage) Close() {
 	if s.stop != nil {
 		s.stopOnce.Do(func() {

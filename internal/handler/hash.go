@@ -35,8 +35,9 @@ func (w *hashResponseWriter) Write(data []byte) (int, error) {
 	return w.body.Write(data)
 }
 
-// HashMiddleware verifies request bodies and signs response bodies with HMAC-SHA256.
-// An empty key disables both operations.
+// HashMiddleware verifies request bodies with a supplied HashSHA256 header and
+// signs response bodies with HMAC-SHA256 using key. Unsigned requests are accepted;
+// a supplied invalid signature yields 400. An empty key disables both operations.
 func HashMiddleware(key string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if key == "" {

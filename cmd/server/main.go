@@ -1,3 +1,5 @@
+// Command server runs the metrics HTTP API with in-memory, file-backed, or
+// PostgreSQL storage, optional HMAC signatures, and optional audit delivery.
 package main
 
 import (
