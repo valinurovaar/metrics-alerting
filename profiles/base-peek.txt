@@ -1,0 +1,26 @@
+File: profile.exe
+Build ID: C:\Users\Алина\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{6df4518c-62df-4425-8a0f-e34d3558d77c}\Temp\go-build2468369011\b001\exe\profile.exe2026-12-07 22:42:32.781351 +0300 +03
+Type: alloc_space
+Time: 2026-12-07 22:43:15 +03
+Showing nodes accounting for 66671.03kB, 100% of 66671.03kB total
+----------------------------------------------------------+-------------
+      flat  flat%   sum%        cum   cum%   calls calls% + context 	 	 
+----------------------------------------------------------+-------------
+                                         2734.42kB 50.00% |   metrics-alerting/internal/storage.(*MemStorage).GetAllMetrics (inline)
+                                         2734.19kB 50.00% |   metrics-alerting/internal/storage.(*MemStorage).UpdateBatch (inline)
+ 5468.61kB  8.20%  8.20%  5468.61kB  8.20%                | metrics-alerting/internal/storage.copyMetric
+----------------------------------------------------------+-------------
+                                        23210.90kB   100% |   net/http.HandlerFunc.ServeHTTP
+   19.83kB  0.03%  8.23% 23210.90kB 34.81%                | metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+                                        16281.53kB 70.15% |   encoding/json.(*Decoder).Decode
+                                         6339.23kB 27.31% |   metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+                                          203.12kB  0.88% |   metrics-alerting/internal/handler.(*responseWriter).WriteHeader
+                                          179.69kB  0.77% |   net/http.Header.Set (inline)
+                                          156.25kB  0.67% |   encoding/json.NewDecoder (inline)
+                                           31.25kB  0.13% |   metrics-alerting/internal/handler.(*responseWriter).Write
+----------------------------------------------------------+-------------
+                                         6339.23kB   100% |   metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+         0     0%  8.23%  6339.23kB  9.51%                | metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+                                         3605.04kB 56.87% |   metrics-alerting/internal/storage.(*MemStorage).updateLocked
+                                         2734.19kB 43.13% |   metrics-alerting/internal/storage.copyMetric (inline)
+----------------------------------------------------------+-------------

@@ -1,0 +1,31 @@
+Total: 1381111
+ROUTINE ======================== metrics-alerting/internal/storage.copyMetric in C:\goworkspace\metrics-alerting\internal\storage\storage.go
+    149991     149991 (flat, cum) 10.86% of Total
+         .          .    351:func copyMetric(m *model.Metrics) *model.Metrics {
+         .          .    352:	if m == nil {
+         .          .    353:		return nil
+         .          .    354:	}
+         .          .    355:
+    100000     100000    356:	cp := *m
+         .          .    357:
+         .          .    358:	if m.Value != nil {
+     13100      13100    359:		v := *m.Value
+         .          .    360:		cp.Value = &v
+         .          .    361:	}
+         .          .    362:
+         .          .    363:	if m.Delta != nil {
+     36891      36891    364:		d := *m.Delta
+         .          .    365:		cp.Delta = &d
+         .          .    366:	}
+         .          .    367:
+         .          .    368:	return &cp
+         .          .    369:}
+ROUTINE ======================== metrics-alerting/internal/storage.metricKey in C:\goworkspace\metrics-alerting\internal\storage\storage.go
+    100000     150079 (flat, cum) 10.87% of Total
+         .          .    347:func metricKey(mType, id string) string {
+    100000     150079    348:	return fmt.Sprintf("%s:%s", mType, id)
+         .          .    349:}
+         .          .    350:
+         .          .    351:func copyMetric(m *model.Metrics) *model.Metrics {
+         .          .    352:	if m == nil {
+         .          .    353:		return nil

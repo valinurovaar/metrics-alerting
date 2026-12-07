@@ -1,0 +1,24 @@
+File: profile.exe
+Build ID: C:\Users\Алина\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{1cf87ed5-301b-417e-8528-2a22712225f5}\Temp\go-build572875437\b001\exe\profile.exe2026-12-07 22:50:34.6933352 +0300 +03
+Type: alloc_objects
+Time: 2026-12-07 22:43:15 +03
+Showing nodes accounting for -200009, 14.48% of 1381111 total
+Dropped 122 nodes (cum <= 6905)
+      flat  flat%   sum%        cum   cum%
+   -149991 10.86% 10.86%    -149991 10.86%  metrics-alerting/internal/storage.copyMetric (inline)
+    -50000  3.62% 14.48%     -50078  3.63%  fmt.Sprintf
+    -50000  3.62% 18.10%    -100079  7.25%  metrics-alerting/internal/storage.metricKey (inline)
+     50000  3.62% 14.48%      50000  3.62%  metrics-alerting/internal/storage.metricValue.snapshot (inline)
+       -17 0.0012% 14.48%    -225086 16.30%  metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+        -1 7.2e-05% 14.48%    -200078 14.49%  main.workload
+         0     0% 14.48%    -200070 14.49%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0% 14.48%    -200062 14.49%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0% 14.48%    -200073 14.49%  main.main
+         0     0% 14.48%      25024  1.81%  metrics-alerting/internal/handler.(*MetricsServer).ListHandler
+         0     0% 14.48%    -200062 14.49%  metrics-alerting/internal/handler.(*MetricsServer).Routes.LoggingMiddleware.func2.1
+         0     0% 14.48%    -200062 14.49%  metrics-alerting/internal/handler.GzipMiddleware.func1
+         0     0% 14.48%      24997  1.81%  metrics-alerting/internal/storage.(*MemStorage).GetAllMetrics
+         0     0% 14.48%    -225067 16.30%  metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+         0     0% 14.48%    -150079 10.87%  metrics-alerting/internal/storage.(*MemStorage).updateLocked
+         0     0% 14.48%    -200062 14.49%  net/http.HandlerFunc.ServeHTTP
+         0     0% 14.48%    -200073 14.49%  runtime.main

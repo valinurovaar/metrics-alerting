@@ -1,0 +1,30 @@
+File: profile.exe
+Build ID: C:\Users\Алина\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{1cf87ed5-301b-417e-8528-2a22712225f5}\Temp\go-build572875437\b001\exe\profile.exe2026-12-07 22:50:34.6933352 +0300 +03
+Type: alloc_space
+Time: 2026-12-07 22:43:15 +03
+Showing nodes accounting for -2728.98kB, 4.09% of 66671.03kB total
+Dropped 116 nodes (cum <= 333.35kB)
+      flat  flat%   sum%        cum   cum%
+-5468.61kB  8.20%  8.20% -5468.61kB  8.20%  metrics-alerting/internal/storage.copyMetric (inline)
+    3125kB  4.69%  3.52%     3125kB  4.69%  metrics-alerting/internal/storage.metricValue.snapshot (inline)
+ 1195.86kB  1.79%  1.72% -1556.17kB  2.33%  metrics-alerting/internal/storage.(*MemStorage).updateLocked
+-1171.88kB  1.76%  3.48% -1189.52kB  1.78%  fmt.Sprintf
+ -390.62kB  0.59%  4.07% -1580.16kB  2.37%  metrics-alerting/internal/storage.metricKey (inline)
+  -18.42kB 0.028%  4.09%   -18.42kB 0.028%  sync.(*Pool).pinSlow
+   -0.30kB 0.00045%  4.09% -4290.69kB  6.44%  metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+   -0.02kB 2.3e-05%  4.09% -2730.75kB  4.10%  main.workload
+         0     0%  4.09%   232.50kB  0.35%  compress/flate.(*huffmanBitWriter).writeBits
+         0     0%  4.09%  -232.50kB  0.35%  compress/flate.(*huffmanBitWriter).writeCode
+         0     0%  4.09%  -486.62kB  0.73%  fmt.Fprint
+         0     0%  4.09% -2727.23kB  4.09%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0%  4.09% -2723.59kB  4.09%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0%  4.09% -2730.33kB  4.10%  main.main
+         0     0%  4.09%  1567.09kB  2.35%  metrics-alerting/internal/handler.(*MetricsServer).ListHandler
+         0     0%  4.09% -2723.59kB  4.09%  metrics-alerting/internal/handler.(*MetricsServer).Routes.LoggingMiddleware.func2.1
+         0     0%  4.09% -2723.59kB  4.09%  metrics-alerting/internal/handler.GzipMiddleware.func1
+         0     0%  4.09%  1562.45kB  2.34%  metrics-alerting/internal/storage.(*MemStorage).GetAllMetrics
+         0     0%  4.09% -4290.36kB  6.44%  metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+         0     0%  4.09% -2723.59kB  4.09%  net/http.HandlerFunc.ServeHTTP
+         0     0%  4.09% -2730.33kB  4.10%  runtime.main
+         0     0%  4.09%   -18.42kB 0.028%  sync.(*Pool).pin
+         0     0%  4.09%  -486.62kB  0.73%  text/template.(*state).printValue
