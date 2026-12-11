@@ -1,0 +1,86 @@
+File: profile.exe
+Build ID: C:\Users\Алина\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{6df4518c-62df-4425-8a0f-e34d3558d77c}\Temp\go-build2468369011\b001\exe\profile.exe2026-12-07 22:42:32.781351 +0300 +03
+Type: alloc_space
+Time: 2026-12-07 22:43:15 +03
+Showing nodes accounting for 65164.88kB, 97.74% of 66671.03kB total
+Dropped 221 nodes (cum <= 333.35kB)
+      flat  flat%   sum%        cum   cum%
+ 8320.97kB 12.48% 12.48%  8320.97kB 12.48%  bytes.growSlice
+ 7664.06kB 11.50% 23.98%  7664.06kB 11.50%  reflect.growslice
+ 7000.23kB 10.50% 34.48%  7000.23kB 10.50%  encoding/json.(*Decoder).refill
+ 5468.61kB  8.20% 42.68%  5468.61kB  8.20%  metrics-alerting/internal/storage.copyMetric (inline)
+ 5468.55kB  8.20% 50.88%  5468.55kB  8.20%  reflect.unsafe_New
+ 4687.50kB  7.03% 57.91%  4687.50kB  7.03%  html/template.htmlReplacer
+ 3515.62kB  5.27% 63.18%  5859.38kB  8.79%  reflect.MakeSlice
+ 3515.62kB  5.27% 68.46% 18751.52kB 28.13%  reflect.Value.call
+    3240kB  4.86% 73.32%  3939.38kB  5.91%  compress/flate.NewWriter (inline)
+ 2360.35kB  3.54% 76.86% 38532.59kB 57.80%  metrics-alerting/internal/handler.(*MetricsServer).ListHandler
+ 2343.75kB  3.52% 80.37%  2343.75kB  3.52%  reflect.unsafe_NewArray
+ 2133.36kB  3.20% 83.57%  4867.78kB  7.30%  metrics-alerting/internal/storage.(*MemStorage).GetAllMetrics
+ 2067.34kB  3.10% 86.67%  2067.34kB  3.10%  bufio.NewReaderSize (inline)
+ 1562.50kB  2.34% 89.02%  2752.03kB  4.13%  metrics-alerting/internal/storage.metricKey (inline)
+ 1328.12kB  1.99% 91.01%     1346kB  2.02%  fmt.Sprintf
+  853.01kB  1.28% 92.29%  3605.04kB  5.41%  metrics-alerting/internal/storage.(*MemStorage).updateLocked
+  781.45kB  1.17% 93.46%  1562.50kB  2.34%  encoding/json.(*decodeState).literalStore
+     680kB  1.02% 94.48%      680kB  1.02%  compress/flate.(*compressor).initDeflate (inline)
+  634.23kB  0.95% 95.43% 66635.59kB 99.95%  main.workload
+  524.50kB  0.79% 96.22%   561.66kB  0.84%  encoding/json.Marshal
+  380.80kB  0.57% 96.79% 26798.27kB 40.19%  text/template.(*state).walkRange
+  361.33kB  0.54% 97.33%   361.33kB  0.54%  net/textproto.MIMEHeader.Set (inline)
+  173.59kB  0.26% 97.59% 61917.15kB 92.87%  metrics-alerting/internal/handler.(*MetricsServer).Routes.LoggingMiddleware.func2.1
+   31.69kB 0.048% 97.64%  8352.66kB 12.53%  bytes.(*Buffer).grow
+   31.25kB 0.047% 97.69%  1593.75kB  2.39%  encoding/json.(*decodeState).object
+   19.83kB  0.03% 97.72% 23210.90kB 34.81%  metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+   15.74kB 0.024% 97.74%  2549.65kB  3.82%  net/http/httptest.NewRequestWithContext
+    0.62kB 0.00094% 97.74% 26799.68kB 40.20%  text/template.(*Template).execute
+    0.23kB 0.00035% 97.74% 62239.96kB 93.35%  metrics-alerting/internal/handler.GzipMiddleware.func1
+         0     0% 97.74%  2067.34kB  3.10%  bufio.NewReader (inline)
+         0     0% 97.74%  8336.53kB 12.50%  bytes.(*Buffer).Write
+         0     0% 97.74%   352.50kB  0.53%  compress/flate.(*Writer).Write (inline)
+         0     0% 97.74%   672.50kB  1.01%  compress/flate.(*compressor).deflate
+         0     0% 97.74%   699.38kB  1.05%  compress/flate.(*compressor).init
+         0     0% 97.74%   352.50kB  0.53%  compress/flate.(*compressor).write
+         0     0% 97.74%   672.50kB  1.01%  compress/flate.(*compressor).writeBlock
+         0     0% 97.74%   638.75kB  0.96%  compress/flate.(*huffmanBitWriter).write (inline)
+         0     0% 97.74%   672.50kB  1.01%  compress/flate.(*huffmanBitWriter).writeBlock
+         0     0% 97.74%   445.75kB  0.67%  compress/flate.(*huffmanBitWriter).writeCode
+         0     0% 97.74%   638.75kB  0.96%  compress/flate.(*huffmanBitWriter).writeTokens
+         0     0% 97.74%  4300.19kB  6.45%  compress/gzip.(*Writer).Write
+         0     0% 97.74% 16281.53kB 24.42%  encoding/json.(*Decoder).Decode
+         0     0% 97.74%  7015.61kB 10.52%  encoding/json.(*Decoder).readValue
+         0     0% 97.74%  9265.62kB 13.90%  encoding/json.(*decodeState).array
+         0     0% 97.74%  9265.92kB 13.90%  encoding/json.(*decodeState).unmarshal
+         0     0% 97.74%  9265.62kB 13.90%  encoding/json.(*decodeState).value
+         0     0% 97.74%   781.05kB  1.17%  encoding/json.indirect
+         0     0% 97.74%  2574.71kB  3.86%  fmt.Fprint
+         0     0% 97.74% 62443.06kB 93.66%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0% 97.74% 61743.55kB 92.61%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0% 97.74% 26809.12kB 40.21%  html/template.(*Template).Execute
+         0     0% 97.74%  4687.50kB  7.03%  html/template.htmlEscaper
+         0     0% 97.74% 66636.09kB 99.95%  main.main
+         0     0% 97.74%  4302.45kB  6.45%  metrics-alerting/internal/handler.(*gzipResponseWriter).Write
+         0     0% 97.74%  4333.70kB  6.50%  metrics-alerting/internal/handler.(*responseWriter).Write
+         0     0% 97.74%  6339.23kB  9.51%  metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+         0     0% 97.74% 62239.96kB 93.35%  net/http.HandlerFunc.ServeHTTP
+         0     0% 97.74%   361.33kB  0.54%  net/http.Header.Set (inline)
+         0     0% 97.74%   670.31kB  1.01%  net/http/httptest.(*ResponseRecorder).Write
+         0     0% 97.74%  2549.65kB  3.82%  net/http/httptest.NewRequest (inline)
+         0     0% 97.74%   781.05kB  1.17%  reflect.New
+         0     0% 97.74% 18751.52kB 28.13%  reflect.Value.Call
+         0     0% 97.74%  7664.06kB 11.50%  reflect.Value.Grow
+         0     0% 97.74%  2343.75kB  3.52%  reflect.Value.Set
+         0     0% 97.74%  2343.75kB  3.52%  reflect.Value.assignTo
+         0     0% 97.74%  7664.06kB 11.50%  reflect.Value.grow
+         0     0% 97.74%  2343.75kB  3.52%  reflect.packEface (inline)
+         0     0% 97.74%  2343.75kB  3.52%  reflect.packEfaceData
+         0     0% 97.74%  2343.75kB  3.52%  reflect.valueInterface
+         0     0% 97.74% 66636.09kB 99.95%  runtime.main
+         0     0% 97.74% 26799.68kB 40.20%  text/template.(*Template).Execute (inline)
+         0     0% 97.74% 18751.52kB 28.13%  text/template.(*state).evalCall
+         0     0% 97.74% 18751.52kB 28.13%  text/template.(*state).evalCommand
+         0     0% 97.74% 18751.52kB 28.13%  text/template.(*state).evalFunction
+         0     0% 97.74% 18751.52kB 28.13%  text/template.(*state).evalPipeline
+         0     0% 97.74%  2574.71kB  3.86%  text/template.(*state).printValue
+         0     0% 97.74% 26799.05kB 40.20%  text/template.(*state).walk
+         0     0% 97.74% 26417.48kB 39.62%  text/template.(*state).walkRange.func2
+         0     0% 97.74% 18751.52kB 28.13%  text/template.safeCall

@@ -22,6 +22,9 @@ type gzipResponseWriter struct {
 	closed      bool
 }
 
+// GzipMiddleware decompresses gzip-encoded request bodies and compresses JSON
+// and HTML responses when the client accepts gzip. Malformed gzip request
+// headers cause a 400 response before next is called.
 func GzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil &&

@@ -1,3 +1,5 @@
+// Command server runs the metrics HTTP API with in-memory, file-backed, or
+// PostgreSQL storage, optional HMAC signatures, and optional audit delivery.
 package main
 
 import (
@@ -16,6 +18,7 @@ import (
 	_ "github.com/lib/pq"
 	"go.uber.org/zap"
 
+	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/handler"
 	"metrics-alerting/internal/storage"
 	"metrics-alerting/migrations"
@@ -43,8 +46,11 @@ func main() {
 	)
 	databaseDSN := flag.String("d", "", "PostgreSQL database connection string")
 	key := flag.String("k", "", "Key for signing request and response bodies")
+	var auditSettings auditConfig
+	auditSettings.registerFlags(flag.CommandLine)
 
 	flag.Parse()
+	auditSettings.applyEnv()
 
 	if envAddr := os.Getenv("ADDRESS"); envAddr != "" {
 		*addr = envAddr
@@ -125,11 +131,35 @@ func main() {
 	}
 	defer logger.Sync()
 
+	var auditObservers []audit.Observer
+	if auditSettings.URL != "" {
+		observer, err := audit.NewHTTPObserver(auditSettings.URL)
+		if err != nil {
+			log.Fatalf("cannot initialize HTTP audit receiver: %v", err)
+		}
+		auditObservers = append(auditObservers, observer)
+	}
+	if auditSettings.File != "" {
+		observer, err := audit.NewFileObserver(auditSettings.File)
+		if err != nil {
+			log.Fatalf("cannot initialize file audit receiver: %v", err)
+		}
+		defer func() {
+			if err := observer.Close(); err != nil {
+				logger.Error("cannot close audit file", zap.Error(err))
+			}
+		}()
+		auditObservers = append(auditObservers, observer)
+	}
+
 	metricsServer := handler.NewMetricsServer(stor, logger)
 	if database != nil {
 		metricsServer = handler.NewMetricsServer(stor, logger, database)
 	}
 	metricsServer.SetKey(*key)
+	if len(auditObservers) > 0 {
+		metricsServer.SetAuditor(audit.NewDispatcher(auditObservers...))
+	}
 	requestContext, cancelRequests := context.WithCancel(context.Background())
 	defer cancelRequests()
 

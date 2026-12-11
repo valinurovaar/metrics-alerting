@@ -14,18 +14,31 @@ import (
 	"metrics-alerting/internal/model"
 )
 
+// Storage stores metrics identified by their type and ID.
+// Gauge updates replace the previous value; counter updates add to the total.
 type Storage interface {
+	// Update validates and stores one metric.
 	Update(ctx context.Context, metric *model.Metrics) error
+	// UpdateBatch validates all metrics before applying the batch.
 	UpdateBatch(ctx context.Context, metrics []model.Metrics) error
+	// GetMetric returns a detached metric and whether it exists.
+	// A missing metric is reported as (nil, false, nil).
 	GetMetric(ctx context.Context, id string, mType string) (*model.Metrics, bool, error)
+	// GetAllMetrics returns detached metrics keyed by "type:id".
 	GetAllMetrics(ctx context.Context) (map[string]*model.Metrics, error)
 }
 
+// PersistenceConfig configures JSON file persistence for MemStorage.
 type PersistenceConfig struct {
+	// FilePath is the snapshot path. An empty path defaults to "metrics.json".
 	FilePath string
 
+	// Restore loads an existing snapshot when the storage is created.
+	// A missing snapshot is treated as an empty store.
 	Restore bool
 
+	// StoreInterval is the delay between background saves. Zero or a negative
+	// duration saves synchronously after every successful in-memory update.
 	StoreInterval time.Duration
 }
 
@@ -36,10 +49,62 @@ type metricDTO struct {
 	Delta *int64   `json:"delta,omitempty"`
 }
 
+type memMetricKey struct {
+	mType string
+	id    string
+}
+
+// metricValue owns numeric data instead of retaining caller-owned pointers.
+// Presence flags preserve optional fields, including explicit zero values.
+type metricValue struct {
+	value    float64
+	delta    int64
+	hasValue bool
+	hasDelta bool
+}
+
+// metricSnapshot keeps a detached public metric and its optional numbers in a
+// single allocation. Mutating a returned metric cannot affect stored values.
+type metricSnapshot struct {
+	metric model.Metrics
+	value  float64
+	delta  int64
+}
+
+func (v metricValue) snapshot(key memMetricKey) *model.Metrics {
+	snapshot := &metricSnapshot{
+		metric: model.Metrics{ID: key.id, MType: key.mType},
+		value:  v.value,
+		delta:  v.delta,
+	}
+	if v.hasValue {
+		snapshot.metric.Value = &snapshot.value
+	}
+	if v.hasDelta {
+		snapshot.metric.Delta = &snapshot.delta
+	}
+	return &snapshot.metric
+}
+
+func memoryMetricKey(mType, id string) memMetricKey {
+	// Reuse the two type constants rather than retaining a decoded type string
+	// for every metric inserted from a request or a persistence file.
+	switch mType {
+	case model.Gauge:
+		mType = model.Gauge
+	case model.Counter:
+		mType = model.Counter
+	}
+	return memMetricKey{mType: mType, id: id}
+}
+
+// MemStorage is a concurrency-safe metric store with optional file persistence.
+// Use NewMemStorage or NewPersistentMemStorage to initialize it.
+// Stored metrics and returned snapshots do not share caller-owned pointers.
 type MemStorage struct {
 	mu      sync.RWMutex
 	saveMu  sync.Mutex
-	metrics map[string]*model.Metrics
+	metrics map[memMetricKey]metricValue
 
 	path     string
 	interval time.Duration
@@ -49,12 +114,17 @@ type MemStorage struct {
 	wg       sync.WaitGroup
 }
 
+// NewMemStorage returns an empty metric store with file persistence disabled.
 func NewMemStorage() *MemStorage {
 	return &MemStorage{
-		metrics: make(map[string]*model.Metrics),
+		metrics: make(map[memMetricKey]metricValue),
 	}
 }
 
+// NewPersistentMemStorage creates a metric store with JSON file persistence.
+// It restores an existing snapshot if configured and returns any restore error.
+// A positive StoreInterval starts background saves whose errors are ignored.
+// Call Close to stop background saves and attempt a final snapshot.
 func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	if cfg.FilePath == "" {
 		cfg.FilePath = "metrics.json"
@@ -65,7 +135,7 @@ func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	}
 
 	s := &MemStorage{
-		metrics:  make(map[string]*model.Metrics),
+		metrics:  make(map[memMetricKey]metricValue),
 		path:     cfg.FilePath,
 		interval: cfg.StoreInterval,
 	}
@@ -85,13 +155,29 @@ func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	return s, nil
 }
 
+// Update validates metric and checks ctx before replacing a gauge value or
+// adding a counter delta. A synchronous save error is returned after the
+// in-memory change and does not roll it back.
 func (s *MemStorage) Update(ctx context.Context, metric *model.Metrics) error {
 	if err := validateMetric(metric); err != nil {
 		return err
 	}
-	return s.UpdateBatch(ctx, []model.Metrics{*metric})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.updateLocked(metric)
+	s.mu.Unlock()
+	if s.path != "" && s.interval == 0 {
+		return s.Save()
+	}
+	return nil
 }
 
+// UpdateBatch validates the entire batch and checks ctx before changing metrics.
+// Updates are applied in slice order under one lock, so readers cannot observe
+// a partially applied batch. An empty batch is a no-op. A synchronous save error
+// is returned after the in-memory changes and does not roll them back.
 func (s *MemStorage) UpdateBatch(ctx context.Context, metrics []model.Metrics) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -106,7 +192,7 @@ func (s *MemStorage) UpdateBatch(ctx context.Context, metrics []model.Metrics) e
 	}
 	s.mu.Lock()
 	for i := range metrics {
-		s.updateLocked(copyMetric(&metrics[i]))
+		s.updateLocked(&metrics[i])
 	}
 	s.mu.Unlock()
 	if s.path != "" && s.interval == 0 {
@@ -116,24 +202,27 @@ func (s *MemStorage) UpdateBatch(ctx context.Context, metrics []model.Metrics) e
 }
 
 func (s *MemStorage) updateLocked(metric *model.Metrics) {
-	key := metricKey(metric.MType, metric.ID)
-
-	if existing, ok := s.metrics[key]; ok {
-		if metric.MType == model.Counter && metric.Delta != nil {
-			if existing.Delta == nil {
-				existing.Delta = new(int64)
-			}
-			*existing.Delta += *metric.Delta
+	key := memoryMetricKey(metric.MType, metric.ID)
+	value, exists := s.metrics[key]
+	if !exists {
+		if metric.Value != nil {
+			value.value, value.hasValue = *metric.Value, true
 		}
-		if metric.MType == model.Gauge && metric.Value != nil {
-			existing.Value = metric.Value
+		if metric.Delta != nil {
+			value.delta, value.hasDelta = *metric.Delta, true
 		}
+	} else if key.mType == model.Counter {
+		value.delta += *metric.Delta
+		value.hasDelta = true
 	} else {
-		s.metrics[key] = metric
+		value.value, value.hasValue = *metric.Value, true
 	}
-
+	s.metrics[key] = value
 }
 
+// GetMetric returns a detached snapshot of the metric identified by id and mType.
+// It returns (nil, false, nil) if the metric does not exist, or ctx.Err() if the
+// context is already canceled.
 func (s *MemStorage) GetMetric(ctx context.Context, id string, mType string) (*model.Metrics, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -141,16 +230,19 @@ func (s *MemStorage) GetMetric(ctx context.Context, id string, mType string) (*m
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	key := metricKey(mType, id)
+	key := memoryMetricKey(mType, id)
 
 	metric, ok := s.metrics[key]
 	if !ok {
 		return nil, false, nil
 	}
 
-	return copyMetric(metric), true, nil
+	return metric.snapshot(key), true, nil
 }
 
+// GetAllMetrics returns a detached snapshot keyed by "type:id".
+// Changes to the returned map or metrics do not affect the store.
+// It returns ctx.Err() if the context is already canceled.
 func (s *MemStorage) GetAllMetrics(ctx context.Context) (map[string]*model.Metrics, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -161,12 +253,15 @@ func (s *MemStorage) GetAllMetrics(ctx context.Context) (map[string]*model.Metri
 	result := make(map[string]*model.Metrics, len(s.metrics))
 
 	for k, v := range s.metrics {
-		result[k] = copyMetric(v)
+		result[metricKey(k.mType, k.id)] = v.snapshot(k)
 	}
 
 	return result, nil
 }
 
+// Save writes a JSON snapshot sorted by metric type and ID through a temporary
+// file, then renames it over the configured snapshot path. It returns encoding
+// or filesystem errors and is a no-op when file persistence is disabled.
 func (s *MemStorage) Save() error {
 	if s.path == "" {
 		return nil
@@ -178,23 +273,19 @@ func (s *MemStorage) Save() error {
 
 	dtos := make([]metricDTO, 0, len(s.metrics))
 
-	for _, m := range s.metrics {
-		if m == nil {
-			continue
-		}
-
+	for key, value := range s.metrics {
 		dto := metricDTO{
-			ID:    m.ID,
-			MType: m.MType,
+			ID:    key.id,
+			MType: key.mType,
 		}
 
-		if m.Value != nil {
-			v := *m.Value
+		if value.hasValue {
+			v := value.value
 			dto.Value = &v
 		}
 
-		if m.Delta != nil {
-			d := *m.Delta
+		if value.hasDelta {
+			d := value.delta
 			dto.Delta = &d
 		}
 
@@ -252,6 +343,8 @@ func (s *MemStorage) Save() error {
 	return nil
 }
 
+// Close stops background saves, waits for them to finish, and attempts a final
+// snapshot. Final save errors are ignored; use Save to check persistence errors.
 func (s *MemStorage) Close() {
 	if s.stop != nil {
 		s.stopOnce.Do(func() {
@@ -293,36 +386,25 @@ func (s *MemStorage) load() error {
 			continue
 		}
 
-		if dto.MType != "gauge" && dto.MType != "counter" {
+		if dto.MType != model.Gauge && dto.MType != model.Counter {
 			continue
 		}
 
-		m := &model.Metrics{
-			ID:    dto.ID,
-			MType: dto.MType,
-		}
-
-		switch m.MType {
-		case "gauge":
+		var value metricValue
+		switch dto.MType {
+		case model.Gauge:
 			if dto.Value == nil {
 				continue
 			}
-
-			v := *dto.Value
-			m.Value = &v
-			m.Delta = nil
-
-		case "counter":
+			value.value, value.hasValue = *dto.Value, true
+		case model.Counter:
 			if dto.Delta == nil {
 				continue
 			}
-
-			d := *dto.Delta
-			m.Delta = &d
-			m.Value = nil
+			value.delta, value.hasDelta = *dto.Delta, true
 		}
 
-		s.metrics[metricKey(m.MType, m.ID)] = m
+		s.metrics[memoryMetricKey(dto.MType, dto.ID)] = value
 	}
 
 	return nil
@@ -345,27 +427,7 @@ func (s *MemStorage) autoSave(interval time.Duration) {
 }
 
 func metricKey(mType, id string) string {
-	return fmt.Sprintf("%s:%s", mType, id)
-}
-
-func copyMetric(m *model.Metrics) *model.Metrics {
-	if m == nil {
-		return nil
-	}
-
-	cp := *m
-
-	if m.Value != nil {
-		v := *m.Value
-		cp.Value = &v
-	}
-
-	if m.Delta != nil {
-		d := *m.Delta
-		cp.Delta = &d
-	}
-
-	return &cp
+	return mType + ":" + id
 }
 
 func validateMetric(metric *model.Metrics) error {
