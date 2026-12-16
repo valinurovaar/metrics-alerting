@@ -19,12 +19,22 @@ import (
 	"go.uber.org/zap"
 
 	"metrics-alerting/internal/audit"
+	"metrics-alerting/internal/buildinfo"
 	"metrics-alerting/internal/handler"
 	"metrics-alerting/internal/storage"
 	"metrics-alerting/migrations"
 )
 
+// Build metadata can be populated by the linker using -ldflags -X.
+var (
+	buildVersion string
+	buildDate    string
+	buildCommit  string
+)
+
 func main() {
+	buildinfo.Print(buildVersion, buildDate, buildCommit)
+
 	addr := flag.String("a", "localhost:8080", "HTTP server address")
 
 	storeInterval := flag.Int(

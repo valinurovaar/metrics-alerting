@@ -45,6 +45,9 @@ type State struct {
 	CustomP      *child.Custom
 	Empty        Plain
 	Foreign      time.Time
+	Opaque       child.HiddenValues
+	OpaqueAlias  child.HiddenValuesAlias
+	OpaqueP      child.HiddenPointers
 	Fixed        [2]*int
 	Function     func()
 	Channel      chan int

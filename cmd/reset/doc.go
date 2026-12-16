@@ -36,6 +36,8 @@
 // annotations; generator-owned output is rebuilt from the current declarations.
 // Repeating generation without source changes produces identical output.
 // Generated methods have pointer receivers and return immediately on nil.
+// Before writing or deleting any output, the generator type-checks all final
+// files together. Rendering or validation errors preserve the previous outputs.
 //
 // Basic fields receive their zero values: numbers become zero, strings become
 // empty strings, and booleans become false. Slices are resliced to length zero,
@@ -48,8 +50,9 @@
 // maps, arrays, and other pointers. A nested struct with a zero-argument,
 // no-result Reset method delegates to that method. This includes other types
 // selected for generation, even in another package. Nested structs without a
-// matching Reset method receive their zero value. Arrays reset each element
-// according to the same rules; blank fields are skipped. Channels, functions,
+// matching Reset method receive their zero value through a type-inferred generic
+// helper, so imported unexported element types need not be named. Arrays reset
+// each element according to the same rules; blank fields are skipped. Channels, functions,
 // and interfaces are set to nil.
 //
 // The generator uses syntax trees to find markers and Go type information to

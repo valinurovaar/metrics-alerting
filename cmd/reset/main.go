@@ -128,6 +128,9 @@ func generate(root string) error {
 		}
 		outputs = append(outputs, resetOutput{path: spec.output, source: source})
 	}
+	if err := validateGenerated(config, outputs); err != nil {
+		return err
+	}
 	for _, output := range outputs {
 		if len(output.source) == 0 {
 			if err := os.Remove(output.path); err != nil {

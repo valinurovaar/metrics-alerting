@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -34,6 +35,55 @@ type resetPackage struct {
 type resetOutput struct {
 	path   string
 	source []byte
+}
+
+// validateGenerated checks the final source set without changing package files.
+// Unlike Config.Overlay, the Go command's overlay format can represent deletions.
+func validateGenerated(config *packages.Config, outputs []resetOutput) error {
+	directory, err := os.MkdirTemp("", "reset-validation-*")
+	if err != nil {
+		return fmt.Errorf("create validation overlay: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(directory) }()
+	validation := *config
+	validation.Mode = packages.LoadSyntax
+	validation.Overlay = make(map[string][]byte, len(outputs))
+	overlay := struct {
+		Replace map[string]string
+	}{Replace: make(map[string]string, len(outputs))}
+	for i, output := range outputs {
+		if len(output.source) == 0 {
+			overlay.Replace[output.path] = ""
+			continue
+		}
+		filename := filepath.Join(directory, fmt.Sprintf("%d.go", i))
+		if err := os.WriteFile(filename, output.source, 0o600); err != nil {
+			return fmt.Errorf("write validation source: %w", err)
+		}
+		overlay.Replace[output.path] = filename
+		// go/packages also needs source bytes when parsing new logical files
+		// that do not yet exist on disk.
+		validation.Overlay[output.path] = output.source
+	}
+	data, err := json.Marshal(overlay)
+	if err != nil {
+		return fmt.Errorf("encode validation overlay: %w", err)
+	}
+	filename := filepath.Join(directory, "overlay.json")
+	if err := os.WriteFile(filename, data, 0o600); err != nil {
+		return fmt.Errorf("write validation overlay: %w", err)
+	}
+	// The native overlay must be the final go-list build flag: it includes
+	// removals that Config.Overlay's serialization would otherwise lose.
+	validation.BuildFlags = append(append([]string(nil), config.BuildFlags...), "-overlay="+filename)
+	loaded, err := packages.Load(&validation, "./...")
+	if err != nil {
+		return fmt.Errorf("validate generated files: %w", err)
+	}
+	if err := loadedErrors(loaded); err != nil {
+		return fmt.Errorf("validate generated files: %w", err)
+	}
+	return nil
 }
 
 func loadedErrors(pkgs []*packages.Package) error {

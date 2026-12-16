@@ -14,6 +14,9 @@ func TestRenderGenericReceiverAvoidsNameCollisions(t *testing.T) {
 	const source = `package fixture
 type resetReceiver int
 type resetZero int
+type resetZeroValue int
+type resetValueType int
+type resetTarget int
 type resetIndex int
 type resetpkg int
 type Buffer[resetReceiver any] struct {
@@ -21,7 +24,10 @@ type Buffer[resetReceiver any] struct {
 	Array [2]int
 	Plain struct { Name string }
 }
-type Secondary[T any] struct { Value T }
+type Secondary[T any] struct {
+	Value T
+	Plain struct { Count int }
+}
 `
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "fixture.go", source, parser.ParseComments)
@@ -55,14 +61,18 @@ type Secondary[T any] struct { Value T }
 	if _, err := config.Check(pkg.Path(), fset, []*ast.File{file, methods}, nil); err != nil {
 		t.Fatalf("generated generic methods do not type-check: %v\n%s", err, first)
 	}
-	helpers := 0
+	reflectionHelpers, zeroHelpers := 0, 0
 	for _, declaration := range methods.Decls {
 		if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil {
-			helpers++
+			if function.Type.TypeParams != nil {
+				zeroHelpers++
+			} else {
+				reflectionHelpers++
+			}
 		}
 	}
-	if helpers != 1 {
-		t.Errorf("generic helpers = %d, want one shared helper", helpers)
+	if reflectionHelpers != 1 || zeroHelpers != 1 {
+		t.Errorf("reflection/zero helpers = %d/%d, want one shared helper of each kind", reflectionHelpers, zeroHelpers)
 	}
 }
 

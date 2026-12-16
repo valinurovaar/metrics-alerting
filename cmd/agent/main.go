@@ -13,9 +13,19 @@ import (
 	"time"
 
 	"metrics-alerting/internal/agent"
+	"metrics-alerting/internal/buildinfo"
+)
+
+// Build metadata can be populated by the linker using -ldflags -X.
+var (
+	buildVersion string
+	buildDate    string
+	buildCommit  string
 )
 
 func main() {
+	buildinfo.Print(buildVersion, buildDate, buildCommit)
+
 	addr := flag.String("a", "localhost:8080", "HTTP server address")
 	reportInterval := flag.Int("r", 10, "Report interval in seconds")
 	pollInterval := flag.Int("p", 2, "Poll interval in seconds")
