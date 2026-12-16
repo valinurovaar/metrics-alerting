@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.uber.org/zap"
@@ -230,6 +231,59 @@ func TestMetricUpdateAuditFailureHandling(t *testing.T) {
 	}
 }
 
+func TestMetricUpdateAuditDeliveryTimeout(t *testing.T) {
+	for _, endpoint := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"URL", "/update/counter/Frees/2", ""},
+		{"JSON", "/update/", `{"id":"Frees","type":"counter","delta":2}`},
+		{"batch", "/updates/", `[{"id":"Frees","type":"counter","delta":2}]`},
+	} {
+		t.Run(endpoint.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				stor := storage.NewMemStorage()
+				core, logs := observer.New(zap.ErrorLevel)
+				server := NewMetricsServer(stor, zap.New(core))
+				var deliveryErr error
+				server.SetAuditor(auditObserverFunc(func(ctx context.Context, _ audit.Event) error {
+					if _, ok := ctx.Deadline(); !ok {
+						t.Fatal("audit delivery has no deadline")
+					}
+					<-ctx.Done()
+					deliveryErr = ctx.Err()
+					return deliveryErr
+				}))
+
+				start := time.Now()
+				w := httptest.NewRecorder()
+				server.Routes().ServeHTTP(w, httptest.NewRequest(http.MethodPost, endpoint.path, strings.NewReader(endpoint.body)))
+				if elapsed := time.Since(start); elapsed != 5*time.Second {
+					t.Errorf("audit delay = %v, want 5s", elapsed)
+				}
+				if !errors.Is(deliveryErr, context.DeadlineExceeded) {
+					t.Errorf("audit error = %v, want context.DeadlineExceeded", deliveryErr)
+				}
+				if w.Code != http.StatusOK {
+					t.Errorf("status = %d, want 200", w.Code)
+				}
+				metric, ok, err := stor.GetMetric(context.Background(), "Frees", model.Counter)
+				if err != nil || !ok || metric.Delta == nil || *metric.Delta != 2 {
+					t.Errorf("metric was not stored: %+v, %v", metric, err)
+				}
+				entries := logs.FilterMessage("failed to deliver audit event").All()
+				if len(entries) != 1 {
+					t.Fatalf("audit error log entries = %d, want 1", len(entries))
+				}
+				if got := entries[0].ContextMap()["error"]; got != context.DeadlineExceeded.Error() {
+					t.Errorf("logged audit error = %v, want %q", got, context.DeadlineExceeded)
+				}
+			})
+		})
+	}
+}
+
 type auditCancelingStorage struct {
 	storage.Storage
 	cancel context.CancelFunc
@@ -244,18 +298,24 @@ func (s auditCancelingStorage) Update(ctx context.Context, metric *model.Metrics
 }
 
 func TestStoredMetricAuditSurvivesRequestCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	type contextKey struct{}
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), contextKey{}, "request-value"))
 	defer cancel()
 	stor := auditCancelingStorage{Storage: storage.NewMemStorage(), cancel: cancel}
 	server := NewMetricsServer(stor, zap.NewNop())
 	called := false
+	var deliveryCtx context.Context
 	server.SetAuditor(auditObserverFunc(func(auditCtx context.Context, event audit.Event) error {
 		called = true
+		deliveryCtx = auditCtx
 		if ctx.Err() == nil {
 			t.Error("request context was not canceled after storing the metric")
 		}
 		if err := auditCtx.Err(); err != nil {
 			t.Errorf("audit context is canceled: %v", err)
+		}
+		if got := auditCtx.Value(contextKey{}); got != "request-value" {
+			t.Errorf("audit context value = %v, want request-value", got)
 		}
 		return nil
 	}))
@@ -265,6 +325,45 @@ func TestStoredMetricAuditSurvivesRequestCancellation(t *testing.T) {
 	if w.Code != http.StatusOK || !called {
 		t.Errorf("status/audit called = %d/%t, want 200/true", w.Code, called)
 	}
+	if deliveryCtx != nil && !errors.Is(deliveryCtx.Err(), context.Canceled) {
+		t.Errorf("audit context after successful delivery = %v, want context.Canceled", deliveryCtx.Err())
+	}
+}
+
+func TestStoredMetricAuditSurvivesRequestDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		server := NewMetricsServer(storage.NewMemStorage(), zap.NewNop())
+		var deliveryCtx context.Context
+		server.SetAuditor(auditObserverFunc(func(auditCtx context.Context, _ audit.Event) error {
+			deliveryCtx = auditCtx
+			time.Sleep(2 * time.Second)
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Errorf("request context error = %v, want context.DeadlineExceeded", ctx.Err())
+			}
+			if err := auditCtx.Err(); err != nil {
+				t.Errorf("audit stopped at the original request deadline: %v", err)
+			}
+			return nil
+		}))
+		start := time.Now()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/update/counter/Frees/2", nil).WithContext(ctx)
+		server.Routes().ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200", w.Code)
+		}
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Errorf("successful audit delay = %v, want 2s", elapsed)
+		}
+		if deliveryCtx == nil {
+			t.Fatal("audit was not called")
+		}
+		if !errors.Is(deliveryCtx.Err(), context.Canceled) {
+			t.Errorf("audit context after successful delivery = %v, want context.Canceled", deliveryCtx.Err())
+		}
+	})
 }
 
 func TestMetricBatchAuditDeliveredToFileAndHTTP(t *testing.T) {
