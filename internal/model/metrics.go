@@ -9,6 +9,7 @@ const (
 
 // Metrics is the JSON representation of a gauge or counter metric.
 // Pointer fields distinguish an omitted value from an explicitly supplied zero.
+// generate:reset
 type Metrics struct {
 	// ID is the metric name, unique within its type.
 	ID string `json:"id"`
