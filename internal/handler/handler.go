@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,18 +14,25 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
+	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/model"
 	"metrics-alerting/internal/storage"
 )
 
+// MetricsServer serves HTTP endpoints for updating and reading metrics, listing
+// stored metrics, and checking database connectivity. Configure its key and audit
+// observer before serving requests.
 type MetricsServer struct {
 	storage  storage.Storage
 	logger   *zap.Logger
 	database DatabasePinger
 	key      string
+	auditor  audit.Observer
 }
 
+// DatabasePinger checks database connectivity for the /ping endpoint.
 type DatabasePinger interface {
+	// PingContext reports whether the database is reachable within ctx's lifetime.
 	PingContext(ctx context.Context) error
 }
 
@@ -34,6 +42,9 @@ type responseWriter struct {
 	size       int
 }
 
+// NewMetricsServer creates a server using the supplied storage and logger, both
+// of which must be non-nil. If provided, the first database argument is used by
+// the /ping endpoint; without it, /ping reports an unavailable database.
 func NewMetricsServer(s storage.Storage, logger *zap.Logger, database ...DatabasePinger) *MetricsServer {
 	server := &MetricsServer{
 		storage: s,
@@ -46,6 +57,9 @@ func NewMetricsServer(s storage.Storage, logger *zap.Logger, database ...Databas
 	return server
 }
 
+// Routes returns the metric update, lookup, list, and database health routes with
+// HMAC, gzip, and logging middleware. Configure the signing key with SetKey before
+// calling Routes, since the returned router captures that key.
 func (s *MetricsServer) Routes() chi.Router {
 	r := chi.NewRouter()
 
@@ -71,10 +85,47 @@ func (s *MetricsServer) Routes() chi.Router {
 	return r
 }
 
+// SetKey sets the HMAC-SHA256 key for routers subsequently created by Routes.
+// An empty key disables signature verification and response signing.
 func (s *MetricsServer) SetKey(key string) {
 	s.key = key
 }
 
+// SetAuditor configures audit delivery before the server starts accepting requests.
+// A nil observer disables auditing.
+func (s *MetricsServer) SetAuditor(observer audit.Observer) {
+	s.auditor = observer
+}
+
+func (s *MetricsServer) auditMetrics(r *http.Request, metrics []model.Metrics) {
+	if s.auditor == nil || len(metrics) == 0 {
+		return
+	}
+
+	metricIDs := make([]string, len(metrics))
+	for i, metric := range metrics {
+		metricIDs[i] = metric.ID
+	}
+	ipAddress, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ipAddress = r.RemoteAddr
+	}
+	event := audit.Event{
+		TS:        time.Now().Unix(),
+		Metrics:   metricIDs,
+		IPAddress: ipAddress,
+	}
+	// Stored metrics still need an audit event if the client disconnects.
+	if err := s.auditor.Notify(context.WithoutCancel(r.Context()), event); err != nil {
+		s.logger.Error("failed to deliver audit event", zap.Error(err))
+	}
+}
+
+// UpdateBatchHandler handles POST /updates and /updates/ with a JSON array of
+// metrics. Gauge values replace existing values and counter deltas accumulate.
+// It validates the entire input before passing it to storage, then returns 200
+// with {} on success. Missing IDs yield 404, invalid input yields 400, and storage
+// failures yield 500.
 func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Request) {
 	var metrics []model.Metrics
 	decoder := json.NewDecoder(r.Body)
@@ -104,11 +155,15 @@ func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "failed to update metrics", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, metrics)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("{}"))
 }
 
+// PingHandler handles GET /ping by checking database connectivity with a timeout
+// of at most one second. It returns 200 with an empty body on success, or 500 if
+// no database is configured or the connectivity check fails.
 func (s *MetricsServer) PingHandler(w http.ResponseWriter, r *http.Request) {
 	if s.database == nil {
 		http.Error(w, "database connection failed", http.StatusInternalServerError)
@@ -127,6 +182,10 @@ func (s *MetricsServer) PingHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// UpdateHandler handles POST /update/{type}/{name}/{value}, replacing a gauge or
+// adding a counter delta. It uses chi route parameters and returns 200 with OK on
+// success, 404 for a missing name, 400 for an invalid type or value, and 500 on a
+// storage failure.
 func (s *MetricsServer) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 	metricType := chi.URLParam(r, "type")
 	metricID := chi.URLParam(r, "name")
@@ -167,12 +226,17 @@ func (s *MetricsServer) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to update metric", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, []model.Metrics{*metric})
 
 	w.Header().Set("Content-Type", "text/plain")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("OK\n"))
 }
 
+// UpdateJSONHandler handles POST /update and /update/ with one JSON metric.
+// It replaces a gauge or adds a counter delta and echoes the submitted metric as
+// JSON on success; the echoed delta is not the accumulated counter value. Missing
+// IDs yield 404, invalid input yields 400, and storage failures yield 500.
 func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var metric model.Metrics
 
@@ -205,6 +269,7 @@ func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, "failed to update metric", http.StatusInternalServerError)
 		return
 	}
+	s.auditMetrics(r, []model.Metrics{metric})
 
 	w.Header().Set("Content-Type", "application/json")
 
@@ -213,6 +278,9 @@ func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetValueHandler handles GET /value/{type}/{name} using chi route parameters.
+// It returns the stored numeric value as plain text, 404 for an unknown type or
+// missing value, and 500 on a storage failure.
 func (s *MetricsServer) GetValueHandler(w http.ResponseWriter, r *http.Request) {
 	metricType := chi.URLParam(r, "type")
 	metricID := chi.URLParam(r, "name")
@@ -253,6 +321,9 @@ func (s *MetricsServer) GetValueHandler(w http.ResponseWriter, r *http.Request) 
 	w.Write([]byte(valueStr))
 }
 
+// PostValueJSONHandler handles POST /value and /value/ with a metric's JSON id
+// and type, returning the stored metric as JSON. It returns 404 for a missing ID
+// or unknown metric, 400 for invalid JSON or type, and 500 on a storage failure.
 func (s *MetricsServer) PostValueJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var req model.Metrics
 
@@ -289,6 +360,8 @@ func (s *MetricsServer) PostValueJSONHandler(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// ListHandler handles GET / with an HTML table of all stored metrics.
+// It returns 500 if reading the metrics or rendering the table fails.
 func (s *MetricsServer) ListHandler(w http.ResponseWriter, r *http.Request) {
 	metrics, err := s.storage.GetAllMetrics(r.Context())
 	if err != nil {
@@ -335,6 +408,8 @@ var metricsListTemplate = template.Must(template.New("metrics-list").Parse(`<!DO
 </body></html>
 `))
 
+// LoggingMiddleware logs each request's URI, method, response status, body size
+// in bytes, and duration using logger, which must be non-nil.
 func LoggingMiddleware(logger *zap.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

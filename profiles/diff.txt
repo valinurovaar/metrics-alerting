@@ -1,0 +1,46 @@
+File: profile.exe
+Build ID: C:\Users\Алина\AppData\Local\Packages\openai.codex_2p2nqsd0c76g0\AC\#!sandbox.{1cf87ed5-301b-417e-8528-2a22712225f5}\Temp\go-build572875437\b001\exe\profile.exe2026-12-07 22:50:34.6933352 +0300 +03
+Type: inuse_space
+Time: 2026-12-07 22:43:15 +03
+Showing nodes accounting for -415.97kB, 25.13% of 1655.06kB total
+Dropped 84 nodes (cum <= 8.27kB)
+      flat  flat%   sum%        cum   cum%
+ -623.41kB 37.67% 37.67%  -623.41kB 37.67%  metrics-alerting/internal/storage.copyMetric (inline)
+     598kB 36.13%  1.54%   363.61kB 21.97%  metrics-alerting/internal/storage.(*MemStorage).updateLocked
+ -234.38kB 14.16% 15.70%  -234.39kB 14.16%  fmt.Sprintf
+ -156.14kB  9.43% 25.13%  -156.14kB  9.43%  reflect.unsafe_New
+   -0.05kB 0.0028% 25.13%  -416.03kB 25.14%  metrics-alerting/internal/handler.(*MetricsServer).UpdateBatchHandler
+   -0.03kB 0.0019% 25.14%  -156.17kB  9.44%  encoding/json.(*decodeState).literalStore
+    0.03kB 0.0019% 25.13%     2.14kB  0.13%  text/template.(*state).walkRange
+         0     0% 25.13%  -156.19kB  9.44%  encoding/json.(*Decoder).Decode
+         0     0% 25.13%  -156.17kB  9.44%  encoding/json.(*decodeState).array
+         0     0% 25.13%  -156.17kB  9.44%  encoding/json.(*decodeState).object
+         0     0% 25.13%  -156.19kB  9.44%  encoding/json.(*decodeState).unmarshal
+         0     0% 25.13%  -156.17kB  9.44%  encoding/json.(*decodeState).value
+         0     0% 25.13%  -156.14kB  9.43%  encoding/json.indirect
+         0     0% 25.13%  -413.90kB 25.01%  github.com/go-chi/chi/v5.(*Mux).ServeHTTP
+         0     0% 25.13%  -413.91kB 25.01%  github.com/go-chi/chi/v5.(*Mux).routeHTTP
+         0     0% 25.13%     2.14kB  0.13%  html/template.(*Template).Execute
+         0     0% 25.13%  -413.59kB 24.99%  main.main
+         0     0% 25.13%  -413.70kB 25.00%  main.workload
+         0     0% 25.13%     2.12kB  0.13%  metrics-alerting/internal/handler.(*MetricsServer).ListHandler
+         0     0% 25.13%  -413.91kB 25.01%  metrics-alerting/internal/handler.(*MetricsServer).Routes.LoggingMiddleware.func2.1
+         0     0% 25.13%  -413.91kB 25.01%  metrics-alerting/internal/handler.GzipMiddleware.func1
+         0     0% 25.13%  -259.80kB 15.70%  metrics-alerting/internal/storage.(*MemStorage).UpdateBatch
+         0     0% 25.13%  -234.39kB 14.16%  metrics-alerting/internal/storage.metricKey (inline)
+         0     0% 25.13%  -413.91kB 25.01%  net/http.HandlerFunc.ServeHTTP
+         0     0% 25.13%  -156.14kB  9.43%  reflect.New
+         0     0% 25.13%     4.98kB   0.3%  runtime.(*gcControllerState).enlistWorker
+         0     0% 25.13%     4.98kB   0.3%  runtime.gcBgMarkWorker.func2
+         0     0% 25.13%     4.98kB   0.3%  runtime.gcDrain
+         0     0% 25.13%     4.98kB   0.3%  runtime.gcDrainMarkWorkerIdle (inline)
+         0     0% 25.13%  -413.59kB 24.99%  runtime.main
+         0     0% 25.13%    -4.98kB   0.3%  runtime.mcall
+         0     0% 25.13%    -4.98kB   0.3%  runtime.park_m
+         0     0% 25.13%    -4.98kB   0.3%  runtime.resetspinning
+         0     0% 25.13%    -4.98kB   0.3%  runtime.schedule
+         0     0% 25.13%     4.98kB   0.3%  runtime.systemstack
+         0     0% 25.13%     2.14kB  0.13%  text/template.(*Template).Execute (inline)
+         0     0% 25.13%     2.14kB  0.13%  text/template.(*Template).execute
+         0     0% 25.13%     2.14kB  0.13%  text/template.(*state).walk
+         0     0% 25.13%     2.11kB  0.13%  text/template.(*state).walkRange.func2

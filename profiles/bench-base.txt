@@ -1,0 +1,30 @@
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/storage
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkMemStorageUpdate/gauge-8    	  213636	      1142 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageUpdate/gauge-8    	  239314	      1840 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageUpdate/gauge-8    	  402650	      2392 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageUpdate/counter-8  	  391651	      2981 ns/op	     112 B/op	       5 allocs/op
+BenchmarkMemStorageUpdate/counter-8  	  341107	      2955 ns/op	     112 B/op	       5 allocs/op
+BenchmarkMemStorageUpdate/counter-8  	  254871	      1776 ns/op	     112 B/op	       5 allocs/op
+BenchmarkMemStorageUpdateBatch/10-8  	   16696	     21727 ns/op	    1080 B/op	      50 allocs/op
+BenchmarkMemStorageUpdateBatch/10-8  	   10000	     41366 ns/op	    1080 B/op	      50 allocs/op
+BenchmarkMemStorageUpdateBatch/10-8  	   10000	     35689 ns/op	    1080 B/op	      50 allocs/op
+BenchmarkMemStorageUpdateBatch/100-8 	    2104	    395205 ns/op	   10804 B/op	     500 allocs/op
+BenchmarkMemStorageUpdateBatch/100-8 	     518	    467913 ns/op	   10805 B/op	     500 allocs/op
+BenchmarkMemStorageUpdateBatch/100-8 	    1362	    692463 ns/op	   10805 B/op	     500 allocs/op
+BenchmarkMemStorageUpdateBatch/1000-8         	      57	   5588511 ns/op	  108042 B/op	    5000 allocs/op
+BenchmarkMemStorageUpdateBatch/1000-8         	     100	   4071049 ns/op	  108045 B/op	    5000 allocs/op
+BenchmarkMemStorageUpdateBatch/1000-8         	     100	   6240957 ns/op	  108053 B/op	    5000 allocs/op
+BenchmarkMemStorageGetMetric-8                	   29443	      8706 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageGetMetric-8                	  180498	      2759 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageGetMetric-8                	  163645	      3390 ns/op	     104 B/op	       5 allocs/op
+BenchmarkMemStorageGetAllMetrics-8            	    7740	    136641 ns/op	    9144 B/op	     204 allocs/op
+BenchmarkMemStorageGetAllMetrics-8            	   10000	    130511 ns/op	    9144 B/op	     204 allocs/op
+BenchmarkMemStorageGetAllMetrics-8            	    7694	    118279 ns/op	    9144 B/op	     204 allocs/op
+BenchmarkMemStorageSave-8                     	      56	   7115091 ns/op	   22535 B/op	     123 allocs/op
+BenchmarkMemStorageSave-8                     	       2	 107552650 ns/op	   31836 B/op	     131 allocs/op
+BenchmarkMemStorageSave-8                     	      14	  15163971 ns/op	   24432 B/op	     123 allocs/op
+PASS
+ok  	metrics-alerting/internal/storage	21.346s

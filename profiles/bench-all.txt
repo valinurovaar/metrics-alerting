@@ -1,0 +1,78 @@
+?   	metrics-alerting/cmd/agent	[no test files]
+?   	metrics-alerting/cmd/profile	[no test files]
+PASS
+ok  	metrics-alerting/cmd/server	3.035s
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/agent
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkAgentSendBatch/Metrics32-8         	     100	   3847934 ns/op	  819151 B/op	      44 allocs/op
+BenchmarkAgentSendBatch/Metrics32Signed-8   	     100	  15624220 ns/op	  819697 B/op	      55 allocs/op
+BenchmarkAgentSendBatch/Metrics256-8        	     100	  15748888 ns/op	  840283 B/op	      48 allocs/op
+BenchmarkAgentSendBatch/Metrics256Signed-8  	     100	   4479117 ns/op	  835484 B/op	      56 allocs/op
+PASS
+ok  	metrics-alerting/internal/agent	8.004s
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/audit
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkDispatcherNotify/single/observers_0-8         	12066607	        22.51 ns/op	       0 B/op	       0 allocs/op
+BenchmarkDispatcherNotify/single/observers_1-8         	  741472	       241.7 ns/op	      16 B/op	       1 allocs/op
+BenchmarkDispatcherNotify/single/observers_2-8         	  572163	       710.6 ns/op	      32 B/op	       2 allocs/op
+BenchmarkDispatcherNotify/batch_100/observers_0-8      	 7530451	        15.47 ns/op	       0 B/op	       0 allocs/op
+BenchmarkDispatcherNotify/batch_100/observers_1-8      	   10000	     29583 ns/op	    1792 B/op	       1 allocs/op
+BenchmarkDispatcherNotify/batch_100/observers_2-8      	   10000	     47669 ns/op	    3584 B/op	       2 allocs/op
+BenchmarkFileObserverNotify/single-8                   	   13836	     18443 ns/op	   3.47 MB/s	     112 B/op	       2 allocs/op
+BenchmarkFileObserverNotify/batch_100-8                	    4981	     33848 ns/op	  37.11 MB/s	    1331 B/op	       2 allocs/op
+BenchmarkHTTPObserverNotify/single-8                   	   10000	     67843 ns/op	   0.93 MB/s	    3226 B/op	      36 allocs/op
+BenchmarkHTTPObserverNotify/batch_100-8                	    7914	    109029 ns/op	  11.51 MB/s	    4427 B/op	      36 allocs/op
+PASS
+ok  	metrics-alerting/internal/audit	9.812s
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/handler
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkMetricsUpdate/URLGauge-8         	   10000	     26146 ns/op	    1136 B/op	      10 allocs/op
+BenchmarkMetricsUpdate/URLCounter-8       	   10000	     19435 ns/op	    1136 B/op	      10 allocs/op
+BenchmarkMetricsUpdate/JSONGauge-8        	   10000	     25366 ns/op	   1.77 MB/s	    1777 B/op	      16 allocs/op
+BenchmarkMetricsUpdate/JSONCounter-8      	   10000	     71231 ns/op	   0.63 MB/s	    1777 B/op	      16 allocs/op
+BenchmarkMetricsUpdate/Batch32-8          	    1418	    416270 ns/op	   3.56 MB/s	    7691 B/op	     119 allocs/op
+BenchmarkMetricsUpdate/Batch256-8         	      75	   2413349 ns/op	   4.96 MB/s	   72242 B/op	     797 allocs/op
+BenchmarkMetricsUpdate/GzipBatch32-8      	     435	    405877 ns/op	   0.53 MB/s	   53120 B/op	     127 allocs/op
+BenchmarkMetricsUpdate/SignedGzipBatch32-8         	     402	   1243045 ns/op	   0.17 MB/s	   55666 B/op	     158 allocs/op
+BenchmarkMetricsRead/URLValue-8                    	   10000	     46942 ns/op	    1144 B/op	       9 allocs/op
+BenchmarkMetricsRead/JSONValue-8                   	   10000	     44488 ns/op	   0.74 MB/s	    1777 B/op	      15 allocs/op
+BenchmarkMetricsRead/List32-8                      	     148	   1037130 ns/op	   24797 B/op	     676 allocs/op
+BenchmarkMetricsRead/GzipList32-8                  	      32	   3426878 ns/op	  839459 B/op	     698 allocs/op
+BenchmarkMetricsRead/List256-8                     	      55	   4931873 ns/op	  191988 B/op	    5271 allocs/op
+BenchmarkMetricsRead/GzipList256-8                 	      54	   8339130 ns/op	 1006644 B/op	    5293 allocs/op
+PASS
+ok  	metrics-alerting/internal/handler	9.855s
+?   	metrics-alerting/internal/model	[no test files]
+PASS
+ok  	metrics-alerting/internal/retry	0.570s
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/signature
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkCalculate/single-8         	   97813	      1231 ns/op	  35.74 MB/s	     688 B/op	       9 allocs/op
+BenchmarkCalculate/batch_100-8      	   21445	      5305 ns/op	 923.89 MB/s	     688 B/op	       9 allocs/op
+BenchmarkValid/single-8             	   74182	      1856 ns/op	  23.71 MB/s	     752 B/op	      11 allocs/op
+BenchmarkValid/batch_100-8          	   20371	      5918 ns/op	 828.19 MB/s	     752 B/op	      11 allocs/op
+PASS
+ok  	metrics-alerting/internal/signature	1.334s
+goos: windows
+goarch: amd64
+pkg: metrics-alerting/internal/storage
+cpu: 11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz
+BenchmarkMemStorageUpdate/gauge-8    	 2078392	        57.90 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemStorageUpdate/counter-8  	 1830024	        62.53 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemStorageUpdateBatch/10-8  	  240312	       477.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemStorageUpdateBatch/100-8 	   23958	      5059 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemStorageUpdateBatch/1000-8         	    1879	     56168 ns/op	       0 B/op	       0 allocs/op
+BenchmarkMemStorageGetMetric-8                	 1938535	        77.81 ns/op	      64 B/op	       1 allocs/op
+BenchmarkMemStorageGetAllMetrics-8            	    7215	     16894 ns/op	   11944 B/op	     204 allocs/op
+BenchmarkMemStorageSave-8                     	      61	   1790907 ns/op	   22468 B/op	     123 allocs/op
+PASS
+ok  	metrics-alerting/internal/storage	1.771s
+?   	metrics-alerting/migrations	[no test files]

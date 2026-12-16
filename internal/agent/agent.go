@@ -1,3 +1,5 @@
+// Package agent collects runtime and host metrics and reports them to a metrics
+// server in gzip-compressed JSON batches, with optional HMAC-SHA256 signatures.
 package agent
 
 import (
@@ -23,11 +25,17 @@ import (
 )
 
 const (
-	PollInterval   = 2 * time.Second
+	// PollInterval is the default period for collecting runtime and host metrics.
+	PollInterval = 2 * time.Second
+	// ReportInterval is the default period for scheduling metric batches.
 	ReportInterval = 10 * time.Second
-	RateLimit      = 3
+	// RateLimit is the default number of concurrent batch-reporting workers.
+	RateLimit = 3
 )
 
+// Agent collects metric values and periodically sends them to a metrics server.
+// Gauge values are replaced by each sample; counter increments are restored to
+// the pending metrics if sending a batch fails. Use New to initialize an Agent.
 type Agent struct {
 	serverURL      string
 	client         *http.Client
@@ -41,6 +49,9 @@ type Agent struct {
 	key            string
 }
 
+// New creates an Agent with the default polling interval, reporting interval,
+// worker limit, and a 30-second HTTP client timeout. It adds the http:// scheme
+// to serverURL when neither http:// nor https:// is specified.
 func New(serverURL string) *Agent {
 	if !strings.HasPrefix(serverURL, "http://") &&
 		!strings.HasPrefix(serverURL, "https://") {
@@ -60,6 +71,10 @@ func New(serverURL string) *Agent {
 	}
 }
 
+// Run collects runtime and host metrics and schedules batches for reporting until
+// ctx is canceled. It reads the polling interval, reporting interval, and worker
+// limit at startup, then waits for its collectors and workers before returning.
+// Both intervals must be positive. Run does not send a final batch on shutdown.
 func (a *Agent) Run(ctx context.Context) {
 	a.mu.Lock()
 	pollInterval, reportInterval, rateLimit := a.pollInterval, a.reportInterval, a.rateLimit
@@ -189,6 +204,8 @@ func (a *Agent) restoreCounter(job reportJob) {
 	}
 }
 
+// Poll samples Go runtime memory statistics, replaces the RandomValue gauge,
+// and increments the pending PollCount counter by one.
 func (a *Agent) Poll() {
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
@@ -228,7 +245,10 @@ func (a *Agent) Poll() {
 	a.gauges["RandomValue"] = rand.Float64()
 }
 
-// PollSystem collects host metrics independently from Go runtime metrics.
+// PollSystem samples host memory and per-CPU utilization independently from Go
+// runtime metrics. TotalMemory and FreeMemory are measured in bytes; the numbered
+// CPUutilization gauges contain percentages. If collection fails, it returns an
+// error without updating the stored system metrics.
 func (a *Agent) PollSystem() error {
 	memory, err := mem.VirtualMemory()
 	if err != nil {
@@ -249,18 +269,24 @@ func (a *Agent) PollSystem() error {
 	return nil
 }
 
+// SetReportInterval sets the reporting period used by the next call to Run.
+// The interval must be positive.
 func (a *Agent) SetReportInterval(interval time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reportInterval = interval
 }
 
+// SetPollInterval sets the runtime and host polling period used by the next call
+// to Run. The interval must be positive.
 func (a *Agent) SetPollInterval(interval time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.pollInterval = interval
 }
 
+// SetRateLimit sets the number of reporting workers used by the next call to Run.
+// Values less than one are treated as one.
 func (a *Agent) SetRateLimit(limit int) {
 	if limit <= 0 {
 		limit = 1
@@ -270,6 +296,8 @@ func (a *Agent) SetRateLimit(limit int) {
 	a.rateLimit = limit
 }
 
+// SetKey sets the HMAC-SHA256 key used to sign compressed request bodies.
+// An empty key disables request signing. The key is read for each send attempt.
 func (a *Agent) SetKey(key string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -1,0 +1,14 @@
+name: autotests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  autotests:
+    uses: practicum-go-resources/workflows/.github/workflows/metricstest.yaml@v1
