@@ -1,9 +1,11 @@
 // Command server runs the metrics HTTP API with in-memory, file-backed, or
-// PostgreSQL storage, optional HMAC signatures, and optional audit delivery.
+// PostgreSQL storage, optional request decryption, HMAC signatures, and audit
+// delivery.
 package main
 
 import (
 	"context"
+	"crypto/rsa"
 	"database/sql"
 	"flag"
 	"log"
@@ -20,6 +22,7 @@ import (
 
 	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/buildinfo"
+	"metrics-alerting/internal/encryption"
 	"metrics-alerting/internal/handler"
 	"metrics-alerting/internal/storage"
 	"metrics-alerting/migrations"
@@ -56,6 +59,7 @@ func main() {
 	)
 	databaseDSN := flag.String("d", "", "PostgreSQL database connection string")
 	key := flag.String("k", "", "Key for signing request and response bodies")
+	cryptoKeyPath := flag.String("crypto-key", "", "Path to the RSA private key PEM file for request decryption")
 	var auditSettings auditConfig
 	auditSettings.registerFlags(flag.CommandLine)
 
@@ -100,6 +104,9 @@ func main() {
 	if envKey := os.Getenv("KEY"); envKey != "" {
 		*key = envKey
 	}
+	if envCryptoKey := os.Getenv("CRYPTO_KEY"); envCryptoKey != "" {
+		*cryptoKeyPath = envCryptoKey
+	}
 
 	var (
 		database *sql.DB
@@ -140,6 +147,13 @@ func main() {
 		log.Fatalf("cannot initialize logger: %v", err)
 	}
 	defer logger.Sync()
+	var privateKey *rsa.PrivateKey
+	if *cryptoKeyPath != "" {
+		privateKey, err = encryption.LoadPrivateKey(*cryptoKeyPath)
+		if err != nil {
+			logger.Fatal("cannot load private encryption key", zap.Error(err))
+		}
+	}
 
 	var auditObservers []audit.Observer
 	if auditSettings.URL != "" {
@@ -167,6 +181,7 @@ func main() {
 		metricsServer = handler.NewMetricsServer(stor, logger, database)
 	}
 	metricsServer.SetKey(*key)
+	metricsServer.SetCryptoKey(privateKey)
 	if len(auditObservers) > 0 {
 		metricsServer.SetAuditor(audit.NewDispatcher(auditObservers...))
 	}

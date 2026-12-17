@@ -1,5 +1,6 @@
 // Command agent periodically collects Go runtime and host metrics and sends
-// compressed JSON batches to the metrics server with optional HMAC signatures.
+// compressed JSON batches to the metrics server with optional encryption and
+// HMAC signatures.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 
 	"metrics-alerting/internal/agent"
 	"metrics-alerting/internal/buildinfo"
+	"metrics-alerting/internal/encryption"
 )
 
 // Build metadata can be populated by the linker using -ldflags -X.
@@ -30,6 +32,7 @@ func main() {
 	reportInterval := flag.Int("r", 10, "Report interval in seconds")
 	pollInterval := flag.Int("p", 2, "Poll interval in seconds")
 	key := flag.String("k", "", "Key for signing request bodies")
+	cryptoKeyPath := flag.String("crypto-key", "", "Path to the RSA public key PEM file for request encryption")
 	rateLimit := flag.Int("l", agent.RateLimit, "Maximum number of concurrent outgoing requests")
 
 	flag.Parse()
@@ -56,6 +59,9 @@ func main() {
 	if envKey := os.Getenv("KEY"); envKey != "" {
 		*key = envKey
 	}
+	if envCryptoKey := os.Getenv("CRYPTO_KEY"); envCryptoKey != "" {
+		*cryptoKeyPath = envCryptoKey
+	}
 	if envRateLimit := os.Getenv("RATE_LIMIT"); envRateLimit != "" {
 		if value, err := strconv.Atoi(envRateLimit); err == nil && value > 0 {
 			*rateLimit = value
@@ -66,6 +72,13 @@ func main() {
 
 	a := agent.New(*addr)
 	a.SetKey(*key)
+	if *cryptoKeyPath != "" {
+		publicKey, err := encryption.LoadPublicKey(*cryptoKeyPath)
+		if err != nil {
+			log.Fatalf("cannot load public encryption key: %v", err)
+		}
+		a.SetCryptoKey(publicKey)
+	}
 
 	a.SetReportInterval(time.Duration(*reportInterval) * time.Second)
 	a.SetPollInterval(time.Duration(*pollInterval) * time.Second)

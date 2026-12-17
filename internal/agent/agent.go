@@ -1,11 +1,13 @@
 // Package agent collects runtime and host metrics and reports them to a metrics
-// server in gzip-compressed JSON batches, with optional HMAC-SHA256 signatures.
+// server in gzip-compressed JSON batches, with optional encryption and
+// HMAC-SHA256 signatures.
 package agent
 
 import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/shirou/gopsutil/v3/cpu"
 	"github.com/shirou/gopsutil/v3/mem"
+	"metrics-alerting/internal/encryption"
 	"metrics-alerting/internal/model"
 	"metrics-alerting/internal/retry"
 	"metrics-alerting/internal/signature"
@@ -47,6 +50,7 @@ type Agent struct {
 	mu             sync.Mutex
 	retryPolicy    retry.Policy
 	key            string
+	cryptoKey      *rsa.PublicKey
 }
 
 // New creates an Agent with the default polling interval, reporting interval,
@@ -296,12 +300,22 @@ func (a *Agent) SetRateLimit(limit int) {
 	a.rateLimit = limit
 }
 
-// SetKey sets the HMAC-SHA256 key used to sign compressed request bodies.
+// SetKey sets the HMAC-SHA256 key used to sign the transmitted request body,
+// including any compression and encryption.
 // An empty key disables request signing. The key is read for each send attempt.
 func (a *Agent) SetKey(key string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.key = key
+}
+
+// SetCryptoKey sets the RSA public key used to encrypt request bodies.
+// A nil key disables encryption. The key must not be modified after it is set.
+// Configuration is snapshotted for each send attempt, together with the HMAC key.
+func (a *Agent) SetCryptoKey(key *rsa.PublicKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cryptoKey = key
 }
 
 func (a *Agent) sendPayload(ctx context.Context, path string, payload any) error {
@@ -329,11 +343,23 @@ func (a *Agent) sendPayload(ctx context.Context, path string, payload any) error
 }
 
 func (a *Agent) sendRequest(ctx context.Context, endpoint string, compressed []byte) error {
+	a.mu.Lock()
+	key, cryptoKey := a.key, a.cryptoKey
+	a.mu.Unlock()
+	body := compressed
+	if cryptoKey != nil {
+		var err error
+		body, err = encryption.Encrypt(cryptoKey, compressed)
+		if err != nil {
+			return fmt.Errorf("encrypt request body: %w", err)
+		}
+	}
+
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
 		endpoint,
-		bytes.NewReader(compressed),
+		bytes.NewReader(body),
 	)
 	if err != nil {
 		return err
@@ -342,11 +368,11 @@ func (a *Agent) sendRequest(ctx context.Context, endpoint string, compressed []b
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
 	req.Header.Set("Accept-Encoding", "gzip")
-	a.mu.Lock()
-	key := a.key
-	a.mu.Unlock()
+	if cryptoKey != nil {
+		req.Header.Set(encryption.Header, encryption.Algorithm)
+	}
 	if key != "" {
-		req.Header.Set(signature.Header, signature.Calculate(compressed, key))
+		req.Header.Set(signature.Header, signature.Calculate(body, key))
 	}
 
 	resp, err := a.client.Do(req)
