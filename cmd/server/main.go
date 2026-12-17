@@ -7,13 +7,13 @@ import (
 	"context"
 	"crypto/rsa"
 	"database/sql"
+	"errors"
 	"flag"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -22,6 +22,7 @@ import (
 
 	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/buildinfo"
+	"metrics-alerting/internal/config"
 	"metrics-alerting/internal/encryption"
 	"metrics-alerting/internal/handler"
 	"metrics-alerting/internal/storage"
@@ -38,74 +39,12 @@ var (
 func main() {
 	buildinfo.Print(buildVersion, buildDate, buildCommit)
 
-	addr := flag.String("a", "localhost:8080", "HTTP server address")
-
-	storeInterval := flag.Int(
-		"i",
-		300,
-		"Store interval in seconds. 0 means synchronous write after every update",
-	)
-
-	fileStoragePath := flag.String(
-		"f",
-		"",
-		"File storage path",
-	)
-
-	restore := flag.Bool(
-		"r",
-		false,
-		"Restore saved metrics from file on start",
-	)
-	databaseDSN := flag.String("d", "", "PostgreSQL database connection string")
-	key := flag.String("k", "", "Key for signing request and response bodies")
-	cryptoKeyPath := flag.String("crypto-key", "", "Path to the RSA private key PEM file for request decryption")
-	var auditSettings auditConfig
-	auditSettings.registerFlags(flag.CommandLine)
-
-	flag.Parse()
-	auditSettings.applyEnv()
-
-	if envAddr := os.Getenv("ADDRESS"); envAddr != "" {
-		*addr = envAddr
+	cfg, err := config.ParseServer(os.Args[1:], os.Getenv, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
 	}
-
-	if envStoreInterval := os.Getenv("STORE_INTERVAL"); envStoreInterval != "" {
-		if value, err := strconv.Atoi(envStoreInterval); err == nil {
-			*storeInterval = value
-		} else {
-			log.Printf(
-				"invalid STORE_INTERVAL %q, using current value %d",
-				envStoreInterval,
-				*storeInterval,
-			)
-		}
-	}
-
-	if envFileStoragePath := os.Getenv("FILE_STORAGE_PATH"); envFileStoragePath != "" {
-		*fileStoragePath = envFileStoragePath
-	}
-
-	if envRestore := os.Getenv("RESTORE"); envRestore != "" {
-		if value, err := strconv.ParseBool(envRestore); err == nil {
-			*restore = value
-		} else {
-			log.Printf(
-				"invalid RESTORE %q, using current value %t",
-				envRestore,
-				*restore,
-			)
-		}
-	}
-
-	if envDatabaseDSN := os.Getenv("DATABASE_DSN"); envDatabaseDSN != "" {
-		*databaseDSN = envDatabaseDSN
-	}
-	if envKey := os.Getenv("KEY"); envKey != "" {
-		*key = envKey
-	}
-	if envCryptoKey := os.Getenv("CRYPTO_KEY"); envCryptoKey != "" {
-		*cryptoKeyPath = envCryptoKey
+	if err != nil {
+		log.Fatalf("cannot load server configuration: %v", err)
 	}
 
 	var (
@@ -114,24 +53,24 @@ func main() {
 		memStore *storage.MemStorage
 	)
 
-	if *databaseDSN != "" {
+	if cfg.DatabaseDSN != "" {
 		var err error
-		database, err = sql.Open("postgres", *databaseDSN)
+		database, err = sql.Open("postgres", cfg.DatabaseDSN)
 		if err != nil {
 			log.Fatalf("cannot initialize database connection: %v", err)
 		}
 
-		if err := migrations.Up(*databaseDSN); err != nil {
+		if err := migrations.Up(cfg.DatabaseDSN); err != nil {
 			log.Fatalf("cannot apply database migrations: %v", err)
 		}
 
 		stor = storage.NewPostgresStorage(database)
-	} else if *fileStoragePath != "" {
+	} else if cfg.StoreFile != "" {
 		var err error
 		memStore, err = storage.NewPersistentMemStorage(storage.PersistenceConfig{
-			FilePath:      *fileStoragePath,
-			Restore:       *restore,
-			StoreInterval: time.Duration(*storeInterval) * time.Second,
+			FilePath:      cfg.StoreFile,
+			Restore:       cfg.Restore,
+			StoreInterval: cfg.StoreInterval,
 		})
 		if err != nil {
 			log.Fatalf("cannot initialize file storage: %v", err)
@@ -148,23 +87,23 @@ func main() {
 	}
 	defer logger.Sync()
 	var privateKey *rsa.PrivateKey
-	if *cryptoKeyPath != "" {
-		privateKey, err = encryption.LoadPrivateKey(*cryptoKeyPath)
+	if cfg.CryptoKey != "" {
+		privateKey, err = encryption.LoadPrivateKey(cfg.CryptoKey)
 		if err != nil {
 			logger.Fatal("cannot load private encryption key", zap.Error(err))
 		}
 	}
 
 	var auditObservers []audit.Observer
-	if auditSettings.URL != "" {
-		observer, err := audit.NewHTTPObserver(auditSettings.URL)
+	if cfg.AuditURL != "" {
+		observer, err := audit.NewHTTPObserver(cfg.AuditURL)
 		if err != nil {
 			logger.Fatal("cannot initialize HTTP audit receiver", zap.Error(err))
 		}
 		auditObservers = append(auditObservers, observer)
 	}
-	if auditSettings.File != "" {
-		observer, err := audit.NewFileObserver(auditSettings.File)
+	if cfg.AuditFile != "" {
+		observer, err := audit.NewFileObserver(cfg.AuditFile)
 		if err != nil {
 			logger.Fatal("cannot initialize file audit receiver", zap.Error(err))
 		}
@@ -180,7 +119,7 @@ func main() {
 	if database != nil {
 		metricsServer = handler.NewMetricsServer(stor, logger, database)
 	}
-	metricsServer.SetKey(*key)
+	metricsServer.SetKey(cfg.Key)
 	metricsServer.SetCryptoKey(privateKey)
 	if len(auditObservers) > 0 {
 		metricsServer.SetAuditor(audit.NewDispatcher(auditObservers...))
@@ -189,7 +128,7 @@ func main() {
 	defer cancelRequests()
 
 	srv := &http.Server{
-		Addr:    *addr,
+		Addr:    cfg.Address,
 		Handler: metricsServer.Routes(),
 		BaseContext: func(net.Listener) context.Context {
 			return requestContext
@@ -203,7 +142,7 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	go func() {
-		logger.Info("Starting metrics server", zap.String("address", *addr))
+		logger.Info("Starting metrics server", zap.String("address", cfg.Address))
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Fatal("Server failed to start", zap.Error(err))
 		}
