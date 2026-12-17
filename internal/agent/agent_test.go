@@ -88,9 +88,14 @@ func TestReport_SendsMetrics(t *testing.T) {
 	a.SetReportInterval(100 * time.Millisecond)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go a.Run(ctx)
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("agent shutdown failed: %v", err)
+		}
+	}()
 
 	deadline := time.After(3 * time.Second)
 	expectedCount := 5

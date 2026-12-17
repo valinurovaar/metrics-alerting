@@ -124,7 +124,7 @@ func NewMemStorage() *MemStorage {
 // NewPersistentMemStorage creates a metric store with JSON file persistence.
 // It restores an existing snapshot if configured and returns any restore error.
 // A positive StoreInterval starts background saves whose errors are ignored.
-// Call Close to stop background saves and attempt a final snapshot.
+// Call Close to stop background saves, write a final snapshot, and check errors.
 func NewPersistentMemStorage(cfg PersistenceConfig) (*MemStorage, error) {
 	if cfg.FilePath == "" {
 		cfg.FilePath = "metrics.json"
@@ -343,9 +343,11 @@ func (s *MemStorage) Save() error {
 	return nil
 }
 
-// Close stops background saves, waits for them to finish, and attempts a final
-// snapshot. Final save errors are ignored; use Save to check persistence errors.
-func (s *MemStorage) Close() {
+// Close stops background saves, waits for them to finish, and writes a final
+// snapshot. It returns the final save error and is a no-op for memory-only stores.
+// Stop metric updates before calling Close so the snapshot includes every update.
+// Repeated or concurrent calls are safe; each call attempts a final snapshot.
+func (s *MemStorage) Close() error {
 	if s.stop != nil {
 		s.stopOnce.Do(func() {
 			close(s.stop)
@@ -354,9 +356,7 @@ func (s *MemStorage) Close() {
 		s.wg.Wait()
 	}
 
-	if s.path != "" {
-		_ = s.Save()
-	}
+	return s.Save()
 }
 
 func (s *MemStorage) load() error {

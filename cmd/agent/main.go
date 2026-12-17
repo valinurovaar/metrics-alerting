@@ -1,19 +1,20 @@
 // Command agent periodically collects Go runtime and host metrics and sends
-// compressed JSON batches to the metrics server with optional HMAC signatures.
+// compressed JSON batches to the metrics server with optional encryption and
+// HMAC signatures.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"os"
-	"os/signal"
-	"strconv"
-	"syscall"
-	"time"
 
 	"metrics-alerting/internal/agent"
 	"metrics-alerting/internal/buildinfo"
+	"metrics-alerting/internal/config"
+	"metrics-alerting/internal/encryption"
+	"metrics-alerting/internal/shutdown"
 )
 
 // Build metadata can be populated by the linker using -ldflags -X.
@@ -26,70 +27,40 @@ var (
 func main() {
 	buildinfo.Print(buildVersion, buildDate, buildCommit)
 
-	addr := flag.String("a", "localhost:8080", "HTTP server address")
-	reportInterval := flag.Int("r", 10, "Report interval in seconds")
-	pollInterval := flag.Int("p", 2, "Poll interval in seconds")
-	key := flag.String("k", "", "Key for signing request bodies")
-	rateLimit := flag.Int("l", agent.RateLimit, "Maximum number of concurrent outgoing requests")
-
-	flag.Parse()
-
-	if envAddr := os.Getenv("ADDRESS"); envAddr != "" {
-		*addr = envAddr
-	}
-
-	if envReport := os.Getenv("REPORT_INTERVAL"); envReport != "" {
-		if value, err := strconv.Atoi(envReport); err == nil {
-			*reportInterval = value
-		} else {
-			log.Printf("Warning: invalid REPORT_INTERVAL %q, using current value %d", envReport, *reportInterval)
+	cfg, err := config.ParseAgent(os.Args[1:], os.Getenv, os.Stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
 		}
+		log.Fatalf("cannot load agent configuration: %v", err)
 	}
 
-	if envPoll := os.Getenv("POLL_INTERVAL"); envPoll != "" {
-		if value, err := strconv.Atoi(envPoll); err == nil {
-			*pollInterval = value
-		} else {
-			log.Printf("Warning: invalid POLL_INTERVAL %q, using current value %d", envPoll, *pollInterval)
+	a := agent.New(cfg.Address)
+	a.SetKey(cfg.Key)
+	if cfg.CryptoKey != "" {
+		publicKey, err := encryption.LoadPublicKey(cfg.CryptoKey)
+		if err != nil {
+			log.Fatalf("cannot load public encryption key: %v", err)
 		}
-	}
-	if envKey := os.Getenv("KEY"); envKey != "" {
-		*key = envKey
-	}
-	if envRateLimit := os.Getenv("RATE_LIMIT"); envRateLimit != "" {
-		if value, err := strconv.Atoi(envRateLimit); err == nil && value > 0 {
-			*rateLimit = value
-		} else {
-			log.Printf("Warning: invalid RATE_LIMIT %q, using current value %d", envRateLimit, *rateLimit)
-		}
+		a.SetCryptoKey(publicKey)
 	}
 
-	a := agent.New(*addr)
-	a.SetKey(*key)
-
-	a.SetReportInterval(time.Duration(*reportInterval) * time.Second)
-	a.SetPollInterval(time.Duration(*pollInterval) * time.Second)
-	a.SetRateLimit(*rateLimit)
+	a.SetReportInterval(cfg.ReportInterval)
+	a.SetPollInterval(cfg.PollInterval)
+	a.SetRateLimit(cfg.RateLimit)
 
 	log.Printf(
-		"Starting metrics agent, server: %s, report interval: %ds, poll interval: %ds, rate limit: %d",
-		*addr,
-		*reportInterval,
-		*pollInterval,
-		*rateLimit,
+		"Starting metrics agent, server: %s, report interval: %s, poll interval: %s, rate limit: %d",
+		cfg.Address,
+		cfg.ReportInterval,
+		cfg.PollInterval,
+		cfg.RateLimit,
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-stop
-		log.Println("Agent: shutting down gracefully...")
-		cancel()
-	}()
-
-	a.Run(ctx)
+	ctx, stop := shutdown.NotifyContext(context.Background())
+	defer stop()
+	if err := a.Run(ctx); err != nil {
+		log.Fatalf("cannot finish agent delivery: %v", err)
+	}
+	log.Println("Agent stopped after sending pending metrics")
 }

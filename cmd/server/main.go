@@ -1,18 +1,19 @@
 // Command server runs the metrics HTTP API with in-memory, file-backed, or
-// PostgreSQL storage, optional HMAC signatures, and optional audit delivery.
+// PostgreSQL storage, optional request decryption, HMAC signatures, and audit
+// delivery.
 package main
 
 import (
 	"context"
+	"crypto/rsa"
 	"database/sql"
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
-	"strconv"
-	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -20,7 +21,10 @@ import (
 
 	"metrics-alerting/internal/audit"
 	"metrics-alerting/internal/buildinfo"
+	"metrics-alerting/internal/config"
+	"metrics-alerting/internal/encryption"
 	"metrics-alerting/internal/handler"
+	"metrics-alerting/internal/shutdown"
 	"metrics-alerting/internal/storage"
 	"metrics-alerting/migrations"
 )
@@ -35,99 +39,112 @@ var (
 func main() {
 	buildinfo.Print(buildVersion, buildDate, buildCommit)
 
-	addr := flag.String("a", "localhost:8080", "HTTP server address")
-
-	storeInterval := flag.Int(
-		"i",
-		300,
-		"Store interval in seconds. 0 means synchronous write after every update",
-	)
-
-	fileStoragePath := flag.String(
-		"f",
-		"",
-		"File storage path",
-	)
-
-	restore := flag.Bool(
-		"r",
-		false,
-		"Restore saved metrics from file on start",
-	)
-	databaseDSN := flag.String("d", "", "PostgreSQL database connection string")
-	key := flag.String("k", "", "Key for signing request and response bodies")
-	var auditSettings auditConfig
-	auditSettings.registerFlags(flag.CommandLine)
-
-	flag.Parse()
-	auditSettings.applyEnv()
-
-	if envAddr := os.Getenv("ADDRESS"); envAddr != "" {
-		*addr = envAddr
+	cfg, err := config.ParseServer(os.Args[1:], os.Getenv, os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		log.Fatalf("cannot load server configuration: %v", err)
+	}
+	logger, err := zap.NewProduction()
+	if err != nil {
+		log.Fatalf("cannot initialize logger: %v", err)
 	}
 
-	if envStoreInterval := os.Getenv("STORE_INTERVAL"); envStoreInterval != "" {
-		if value, err := strconv.Atoi(envStoreInterval); err == nil {
-			*storeInterval = value
-		} else {
-			log.Printf(
-				"invalid STORE_INTERVAL %q, using current value %d",
-				envStoreInterval,
-				*storeInterval,
-			)
-		}
+	ctx, stop := shutdown.NotifyContext(context.Background())
+	defer stop()
+	if err := runServer(ctx, cfg, logger); err != nil {
+		logger.Error("Server stopped with errors", zap.Error(err))
+		_ = logger.Sync()
+		log.Fatalf("cannot complete server lifecycle: %v", err)
 	}
+	logger.Info("Server exited properly")
+	_ = logger.Sync()
+}
 
-	if envFileStoragePath := os.Getenv("FILE_STORAGE_PATH"); envFileStoragePath != "" {
-		*fileStoragePath = envFileStoragePath
-	}
-
-	if envRestore := os.Getenv("RESTORE"); envRestore != "" {
-		if value, err := strconv.ParseBool(envRestore); err == nil {
-			*restore = value
-		} else {
-			log.Printf(
-				"invalid RESTORE %q, using current value %t",
-				envRestore,
-				*restore,
-			)
-		}
-	}
-
-	if envDatabaseDSN := os.Getenv("DATABASE_DSN"); envDatabaseDSN != "" {
-		*databaseDSN = envDatabaseDSN
-	}
-	if envKey := os.Getenv("KEY"); envKey != "" {
-		*key = envKey
-	}
-
+// runServer keeps storage and audit receivers available until the HTTP server
+// has finished every active handler. Key, audit, and listener initialization
+// precede storage creation so their failures cannot overwrite an existing
+// snapshot. Persistence and close errors are returned to the caller.
+func runServer(ctx context.Context, cfg config.Server, logger *zap.Logger) (result error) {
 	var (
-		database *sql.DB
-		stor     storage.Storage
-		memStore *storage.MemStorage
+		database  *sql.DB
+		stor      storage.Storage
+		memStore  *storage.MemStorage
+		auditFile *audit.FileObserver
 	)
+	defer func() {
+		if memStore != nil {
+			if err := memStore.Close(); err != nil {
+				result = errors.Join(result, fmt.Errorf("save final metrics snapshot: %w", err))
+			}
+		}
+		if auditFile != nil {
+			if err := auditFile.Close(); err != nil {
+				result = errors.Join(result, fmt.Errorf("close audit file: %w", err))
+			}
+		}
+		if database != nil {
+			if err := database.Close(); err != nil {
+				result = errors.Join(result, fmt.Errorf("close database connection: %w", err))
+			}
+		}
+	}()
 
-	if *databaseDSN != "" {
+	var privateKey *rsa.PrivateKey
+	if cfg.CryptoKey != "" {
 		var err error
-		database, err = sql.Open("postgres", *databaseDSN)
+		privateKey, err = encryption.LoadPrivateKey(cfg.CryptoKey)
 		if err != nil {
-			log.Fatalf("cannot initialize database connection: %v", err)
+			return fmt.Errorf("load private encryption key: %w", err)
+		}
+	}
+
+	var auditObservers []audit.Observer
+	if cfg.AuditURL != "" {
+		observer, err := audit.NewHTTPObserver(cfg.AuditURL)
+		if err != nil {
+			return fmt.Errorf("initialize HTTP audit receiver: %w", err)
+		}
+		auditObservers = append(auditObservers, observer)
+	}
+	if cfg.AuditFile != "" {
+		var err error
+		auditFile, err = audit.NewFileObserver(cfg.AuditFile)
+		if err != nil {
+			return fmt.Errorf("initialize file audit receiver: %w", err)
+		}
+		auditObservers = append(auditObservers, auditFile)
+	}
+	address := cfg.Address
+	if address == "" {
+		address = ":http"
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("listen HTTP: %w", err)
+	}
+	defer listener.Close()
+
+	if cfg.DatabaseDSN != "" {
+		database, err = sql.Open("postgres", cfg.DatabaseDSN)
+		if err != nil {
+			return fmt.Errorf("initialize database connection: %w", err)
 		}
 
-		if err := migrations.Up(*databaseDSN); err != nil {
-			log.Fatalf("cannot apply database migrations: %v", err)
+		if err := migrations.Up(cfg.DatabaseDSN); err != nil {
+			return fmt.Errorf("apply database migrations: %w", err)
 		}
 
 		stor = storage.NewPostgresStorage(database)
-	} else if *fileStoragePath != "" {
-		var err error
+	} else if cfg.StoreFile != "" {
 		memStore, err = storage.NewPersistentMemStorage(storage.PersistenceConfig{
-			FilePath:      *fileStoragePath,
-			Restore:       *restore,
-			StoreInterval: time.Duration(*storeInterval) * time.Second,
+			FilePath:      cfg.StoreFile,
+			Restore:       cfg.Restore,
+			StoreInterval: cfg.StoreInterval,
 		})
 		if err != nil {
-			log.Fatalf("cannot initialize file storage: %v", err)
+			return fmt.Errorf("initialize file storage: %w", err)
 		}
 		stor = memStore
 	} else {
@@ -135,84 +152,23 @@ func main() {
 		stor = memStore
 	}
 
-	logger, err := zap.NewProduction()
-	if err != nil {
-		log.Fatalf("cannot initialize logger: %v", err)
-	}
-	defer logger.Sync()
-
-	var auditObservers []audit.Observer
-	if auditSettings.URL != "" {
-		observer, err := audit.NewHTTPObserver(auditSettings.URL)
-		if err != nil {
-			logger.Fatal("cannot initialize HTTP audit receiver", zap.Error(err))
-		}
-		auditObservers = append(auditObservers, observer)
-	}
-	if auditSettings.File != "" {
-		observer, err := audit.NewFileObserver(auditSettings.File)
-		if err != nil {
-			logger.Fatal("cannot initialize file audit receiver", zap.Error(err))
-		}
-		defer func() {
-			if err := observer.Close(); err != nil {
-				logger.Error("cannot close audit file", zap.Error(err))
-			}
-		}()
-		auditObservers = append(auditObservers, observer)
-	}
-
 	metricsServer := handler.NewMetricsServer(stor, logger)
 	if database != nil {
 		metricsServer = handler.NewMetricsServer(stor, logger, database)
 	}
-	metricsServer.SetKey(*key)
+	metricsServer.SetKey(cfg.Key)
+	metricsServer.SetCryptoKey(privateKey)
 	if len(auditObservers) > 0 {
 		metricsServer.SetAuditor(audit.NewDispatcher(auditObservers...))
 	}
-	requestContext, cancelRequests := context.WithCancel(context.Background())
-	defer cancelRequests()
-
 	srv := &http.Server{
-		Addr:    *addr,
-		Handler: metricsServer.Routes(),
-		BaseContext: func(net.Listener) context.Context {
-			return requestContext
-		},
+		Addr:         cfg.Address,
+		Handler:      metricsServer.Routes(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		logger.Info("Starting metrics server", zap.String("address", *addr))
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			logger.Fatal("Server failed to start", zap.Error(err))
-		}
-	}()
-
-	<-quit
-	logger.Info("Shutting down server...")
-	cancelRequests()
-
-	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelShutdown()
-
-	if err := srv.Shutdown(shutdownContext); err != nil {
-		logger.Error("Server forced to shutdown", zap.Error(err))
-	}
-
-	if memStore != nil {
-		memStore.Close()
-	}
-	if database != nil {
-		if err := database.Close(); err != nil {
-			logger.Error("cannot close database connection", zap.Error(err))
-		}
-	}
-
-	logger.Info("Server exited properly")
+	logger.Info("Starting metrics server", zap.String("address", cfg.Address))
+	return serveUntilShutdown(ctx, srv, func() error { return srv.Serve(listener) })
 }
