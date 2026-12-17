@@ -19,6 +19,8 @@ import (
 	"metrics-alerting/internal/storage"
 )
 
+const auditDeliveryTimeout = 5 * time.Second
+
 // MetricsServer serves HTTP endpoints for updating and reading metrics, listing
 // stored metrics, and checking database connectivity. Configure its key and audit
 // observer before serving requests.
@@ -115,8 +117,11 @@ func (s *MetricsServer) auditMetrics(r *http.Request, metrics []model.Metrics) {
 		Metrics:   metricIDs,
 		IPAddress: ipAddress,
 	}
-	// Stored metrics still need an audit event if the client disconnects.
-	if err := s.auditor.Notify(context.WithoutCancel(r.Context()), event); err != nil {
+	// Keep delivery independent of client disconnects while bounding all attempts
+	// and retry delays with a single deadline.
+	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditDeliveryTimeout)
+	defer cancel()
+	if err := s.auditor.Notify(auditCtx, event); err != nil {
 		s.logger.Error("failed to deliver audit event", zap.Error(err))
 	}
 }
