@@ -1,7 +1,6 @@
-// Package config combines defaults, optional JSON files, explicit command-line
-// flags, and environment variables for the server and agent, in that order of
-// increasing priority. Parsers use isolated flag sets and do not change the
-// process environment or global flags.
+// Package config parses agent and server settings without modifying global
+// flags or the process environment. In increasing order of precedence, settings
+// come from defaults, a JSON file, command-line flags, and environment variables.
 package config
 
 import (
@@ -13,15 +12,30 @@ import (
 	"math"
 	"os"
 	"time"
+
+	"dario.cat/mergo"
 )
 
-// Duration is a time.Duration encoded in JSON as a string such as "1s" or
+// valuePtr marks a value as present, including its zero value.
+func valuePtr[T any](value T) *T { return &value }
+
+// mergeSettings overlays only present fields from each layer in order.
+func mergeSettings[T any](base T, layers ...T) (T, error) {
+	for _, layer := range layers {
+		if err := mergo.Merge(&base, layer, mergo.WithOverride, mergo.WithoutDereference); err != nil {
+			return base, fmt.Errorf("merge configuration: %w", err)
+		}
+	}
+	return base, nil
+}
+
+// duration is a time.Duration encoded in JSON as a string such as "1s" or
 // "500ms". The application parser validates the allowed range of each interval.
-type Duration time.Duration
+type duration time.Duration
 
 // UnmarshalJSON reads a duration string without rounding to whole seconds.
 // Numbers, null, and strings that time.ParseDuration cannot parse are rejected.
-func (d *Duration) UnmarshalJSON(data []byte) error {
+func (d *duration) UnmarshalJSON(data []byte) error {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 || data[0] != '"' {
 		return errors.New("duration must be a JSON string such as \"1s\"")
@@ -34,15 +48,15 @@ func (d *Duration) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return fmt.Errorf("parse duration: %w", err)
 	}
-	*d = Duration(value)
+	*d = duration(value)
 	return nil
 }
 
-// LoadJSON reads exactly one JSON object into destination. Unknown fields and
+// loadJSON reads exactly one JSON object into destination. Unknown fields and
 // null option values are rejected to surface configuration mistakes at startup.
 // An empty filename leaves destination unchanged. Relative filenames are
 // resolved against the process working directory, as are paths in the file.
-func LoadJSON(filename string, destination any) error {
+func loadJSON(filename string, destination any) error {
 	if filename == "" {
 		return nil
 	}
@@ -70,39 +84,50 @@ func LoadJSON(filename string, destination any) error {
 	return nil
 }
 
-// ConfigPath registers -c and -config as aliases of the same optional filename.
+// configPath registers -c and -config as aliases of the same optional filename.
 // If both are passed, the last occurrence wins.
-func ConfigPath(flags *flag.FlagSet) *string {
+func configPath(flags *flag.FlagSet) *string {
 	var filename string
 	flags.StringVar(&filename, "c", "", "Path to the JSON configuration file")
 	flags.StringVar(&filename, "config", "", "Path to the JSON configuration file (alias of -c)")
 	return &filename
 }
 
-// SelectedPath lets a nonempty CONFIG environment variable override the
+// selectedPath lets a nonempty CONFIG environment variable override the
 // command-line filename. Empty environment values leave the filename unchanged.
-func SelectedPath(filename string, getenv func(string) string) string {
+func selectedPath(filename string, getenv func(string) string) string {
 	if value := getenv("CONFIG"); value != "" {
 		return value
 	}
 	return filename
 }
 
-// Visited returns the names of explicitly supplied flags, including flags whose
+// visited returns the names of explicitly supplied flags, including flags whose
 // supplied values equal their defaults. This preserves false, zero, and empty
 // string overrides of values read from JSON.
-func Visited(flags *flag.FlagSet) map[string]bool {
+func visited(flags *flag.FlagSet) map[string]bool {
 	visited := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 	return visited
 }
 
-// Seconds converts legacy integer-second CLI and environment values without
+// seconds converts legacy integer-second CLI and environment values without
 // overflowing the nanosecond representation of time.Duration.
-func Seconds(value int) (time.Duration, error) {
+func seconds(value int) (time.Duration, error) {
 	seconds := int64(value)
 	if seconds > math.MaxInt64/int64(time.Second) || seconds < math.MinInt64/int64(time.Second) {
 		return 0, errors.New("interval in seconds overflows time.Duration")
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+func positiveDuration(value int) (duration, error) {
+	interval, err := seconds(value)
+	if err != nil {
+		return 0, err
+	}
+	if interval <= 0 {
+		return 0, errors.New("interval must be positive")
+	}
+	return duration(interval), nil
 }

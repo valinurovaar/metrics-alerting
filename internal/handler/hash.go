@@ -50,7 +50,7 @@ func HashMiddleware(key string) func(http.Handler) http.Handler {
 			if r.Body != nil {
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
-					http.Error(buffered, "failed to read request body", http.StatusBadRequest)
+					requestBodyError(buffered, err, "failed to read request body")
 					writeSignedResponse(w, buffered, key)
 					return
 				}

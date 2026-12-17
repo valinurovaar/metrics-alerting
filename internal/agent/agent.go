@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -37,8 +38,9 @@ const (
 )
 
 // Agent collects metric values and periodically sends them to a metrics server.
-// Gauge values are replaced by each sample; counter increments are restored to
-// the pending metrics if sending a batch fails. Use New to initialize an Agent.
+// Gauge values are replaced by each sample. Counter increments are restored if
+// a batch was not sent; an unconfirmed delivery is reported without replaying
+// counters that the server might already have applied. Use New to initialize it.
 type Agent struct {
 	serverURL      string
 	client         *http.Client
@@ -77,49 +79,73 @@ func New(serverURL string) *Agent {
 
 // Run collects runtime and host metrics and schedules batches for reporting until
 // ctx is canceled. It reads the polling interval, reporting interval, and worker
-// limit at startup, then waits for its collectors and workers before returning.
-// Both intervals must be positive. Run does not send a final batch on shutdown.
-func (a *Agent) Run(ctx context.Context) {
+// limit at startup. Cancellation stops new collection and scheduling, but does
+// not cancel HTTP requests. Run waits for collectors and queued requests, then
+// sends the latest gauges and remaining counter increments as a final batch.
+// Both intervals must be positive. The existing HTTP client timeout and bounded
+// dial retries also apply while draining. Run returns an error if final delivery
+// fails or a worker could not confirm a delivery; ambiguous counter batches are
+// not replayed because the server may already have applied them.
+func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Lock()
 	pollInterval, reportInterval, rateLimit := a.pollInterval, a.reportInterval, a.rateLimit
 	a.mu.Unlock()
+	if pollInterval <= 0 || reportInterval <= 0 || rateLimit <= 0 {
+		return errors.New("poll interval, report interval, and rate limit must be positive")
+	}
+	defer a.client.CloseIdleConnections()
 
+	deliveryContext := context.WithoutCancel(ctx)
 	jobs := make(chan reportJob, rateLimit)
-	var wg sync.WaitGroup
+	var workers sync.WaitGroup
+	var deliveryError error
+	var deliveryErrorOnce sync.Once
 	for i := 0; i < rateLimit; i++ {
-		wg.Add(1)
+		workers.Add(1)
 		go func() {
-			defer wg.Done()
-			a.reportWorker(ctx, jobs)
+			defer workers.Done()
+			if err := a.reportWorker(deliveryContext, jobs); err != nil {
+				deliveryErrorOnce.Do(func() { deliveryError = err })
+			}
 		}()
 	}
 
-	wg.Add(2)
+	var collectors sync.WaitGroup
+	collectors.Add(2)
 	go func() {
-		defer wg.Done()
+		defer collectors.Done()
 		a.collectRuntime(ctx, pollInterval)
 	}()
 	go func() {
-		defer wg.Done()
+		defer collectors.Done()
 		a.collectSystem(ctx, pollInterval)
 	}()
 
 	reportTicker := time.NewTicker(reportInterval)
-	defer reportTicker.Stop()
-	defer wg.Wait()
 
-	for {
+scheduling:
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			close(jobs)
-			return
+			break scheduling
 		case <-reportTicker.C:
 			if !a.enqueueReport(ctx, jobs) {
-				close(jobs)
-				return
+				break scheduling
 			}
 		}
 	}
+	reportTicker.Stop()
+	collectors.Wait()
+	close(jobs)
+	workers.Wait()
+
+	final := a.takeReport()
+	if len(final.metrics) != 0 {
+		if err := a.deliverReport(deliveryContext, final); err != nil {
+			return errors.Join(deliveryError, fmt.Errorf("send final metric batch: %w", err))
+		}
+	}
+	return deliveryError
 }
 
 type reportJob struct {
@@ -127,19 +153,18 @@ type reportJob struct {
 }
 
 func (a *Agent) collectRuntime(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			a.Poll()
-		}
-	}
+	collectMetrics(ctx, interval, a.Poll)
 }
 
 func (a *Agent) collectSystem(ctx context.Context, interval time.Duration) {
+	collectMetrics(ctx, interval, func() {
+		if err := a.PollSystem(); err != nil {
+			log.Printf("collect system metrics error: %v", err)
+		}
+	})
+}
+
+func collectMetrics(ctx context.Context, interval time.Duration, collect func()) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -147,15 +172,17 @@ func (a *Agent) collectSystem(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := a.PollSystem(); err != nil {
-				log.Printf("collect system metrics error: %v", err)
+			if ctx.Err() != nil {
+				return
 			}
+			collect()
 		}
 	}
 }
 
-func (a *Agent) enqueueReport(ctx context.Context, jobs chan<- reportJob) bool {
+func (a *Agent) takeReport() reportJob {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	job := reportJob{metrics: make([]model.Metrics, 0, len(a.gauges)+len(a.counters))}
 	for name, gauge := range a.gauges {
 		value := gauge
@@ -169,8 +196,11 @@ func (a *Agent) enqueueReport(ctx context.Context, jobs chan<- reportJob) bool {
 		job.metrics = append(job.metrics, model.Metrics{ID: name, MType: model.Counter, Delta: &delta})
 		a.counters[name] -= delta
 	}
-	a.mu.Unlock()
+	return job
+}
 
+func (a *Agent) enqueueReport(ctx context.Context, jobs chan<- reportJob) bool {
+	job := a.takeReport()
 	if ctx.Err() != nil {
 		a.restoreCounter(job)
 		return false
@@ -187,16 +217,40 @@ func (a *Agent) enqueueReport(ctx context.Context, jobs chan<- reportJob) bool {
 	}
 }
 
-func (a *Agent) reportWorker(ctx context.Context, jobs <-chan reportJob) {
+func (a *Agent) reportWorker(ctx context.Context, jobs <-chan reportJob) error {
+	var unconfirmed error
 	for job := range jobs {
-		if err := a.sendPayload(ctx, "/updates/", job.metrics); err != nil {
-			a.restoreCounter(job)
+		if err := a.deliverReport(ctx, job); err != nil {
+			var uncertain *unconfirmedDelivery
+			if errors.As(err, &uncertain) && unconfirmed == nil {
+				unconfirmed = fmt.Errorf("metric batch delivery was not confirmed: %w", err)
+			}
 			if ctx.Err() == nil {
 				log.Printf("send batch error: %v", err)
 			}
 		}
 	}
+	return unconfirmed
 }
+
+func (a *Agent) deliverReport(ctx context.Context, job reportJob) error {
+	err := a.sendPayload(ctx, "/updates/", job.metrics)
+	var uncertain *unconfirmedDelivery
+	if err != nil && !errors.As(err, &uncertain) {
+		a.restoreCounter(job)
+	}
+	return err
+}
+
+// unconfirmedDelivery marks errors after a request might have reached the
+// server. Counter deltas must not be sent again without an idempotency protocol.
+type unconfirmedDelivery struct {
+	err error
+}
+
+func (e *unconfirmedDelivery) Error() string { return e.err.Error() }
+
+func (e *unconfirmedDelivery) Unwrap() error { return e.err }
 
 func (a *Agent) restoreCounter(job reportJob) {
 	a.mu.Lock()
@@ -377,24 +431,30 @@ func (a *Agent) sendRequest(ctx context.Context, endpoint string, compressed []b
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return err
+		if retry.IsDialError(err) {
+			return err
+		}
+		return &unconfirmedDelivery{err: err}
 	}
 	defer resp.Body.Close()
 
 	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Encoding")), "gzip") {
 		gzipReader, err := gzip.NewReader(resp.Body)
-		if err == nil {
-			defer gzipReader.Close()
-			_, _ = io.Copy(io.Discard, gzipReader)
-		} else {
-			_, _ = io.Copy(io.Discard, resp.Body)
+		if err != nil {
+			return &unconfirmedDelivery{err: fmt.Errorf("read gzip response: %w", err)}
+		}
+		defer gzipReader.Close()
+		if _, err := io.Copy(io.Discard, gzipReader); err != nil {
+			return &unconfirmedDelivery{err: fmt.Errorf("read response: %w", err)}
 		}
 	} else {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			return &unconfirmedDelivery{err: fmt.Errorf("read response: %w", err)}
+		}
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return &unconfirmedDelivery{err: fmt.Errorf("unexpected status: %d", resp.StatusCode)}
 	}
 	return nil
 }

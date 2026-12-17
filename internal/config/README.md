@@ -13,7 +13,10 @@
 3. Только явно указанные флаги.
 4. Непустые переменные окружения.
 
-Неуказанный флаг не перекрывает поле файла своим значением по умолчанию. Явно указанный флаг перекрывает JSON, даже если его значение совпадает с исходным: например, `-r=false`, `-i=0`, `-f=` или `-k=`. Пустые переменные окружения игнорируются. Для неправильного числового или логического значения переменной окружения выводится предупреждение и сохраняется значение предыдущего источника.
+Слои объединяются с помощью `dario.cat/mergo`. В каждом слое указатели
+отличают отсутствующие параметры от явно заданных нулевых значений.
+
+Неуказанный флаг не перекрывает поле файла своим значением по умолчанию. Явно указанный флаг перекрывает JSON, даже если его значение совпадает с исходным: например, `-r=false`, `-i=0`, `-f=` или `-k=`. Пустые переменные окружения игнорируются. Неправильные числовые и логические значения флагов и переменных окружения приводят к ошибке запуска с указанием параметра.
 
 Без пути к файлу применяются обычные значения по умолчанию, флаги и переменные окружения. Если путь задан, файл должен быть доступен и содержать один JSON-объект. Комментарии `//`, неизвестные поля, `null`, неправильные типы и недопустимые значения являются ошибками запуска; исправный флаг не скрывает ошибку в выбранном файле. Можно указывать только часть полей: отсутствующие поля сохраняют значения по умолчанию.
 
@@ -23,7 +26,7 @@
 
 ## Сервер
 
-Полный пример: [config/server.json](../../config/server.json).
+Полный пример: [config/server.example.json](../../config/server.example.json).
 
 | Поле JSON | Флаг | Переменная окружения | По умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
@@ -40,20 +43,20 @@
 Поле `store_interval` в JSON должно быть неотрицательным. Поддерживаются оба имени переменной пути хранилища: новое `STORE_FILE` и прежнее `FILE_STORAGE_PATH`; если обе непусты, используется `STORE_FILE`.
 
 ```sh
-go run ./cmd/server -c config/server.json
-go run ./cmd/server -config config/server.json -a localhost:9090 -r=false
+go run ./cmd/server -c config/server.example.json
+go run ./cmd/server -config config/server.example.json -a localhost:9090 -r=false
 ```
 
 В PowerShell вместо флага пути:
 
 ```powershell
-$env:CONFIG = "config/server.json"
+$env:CONFIG = "config/server.example.json"
 go run ./cmd/server
 ```
 
 ## Агент
 
-Полный пример: [config/agent.json](../../config/agent.json).
+Полный пример: [config/agent.example.json](../../config/agent.example.json).
 
 | Поле JSON | Флаг | Переменная окружения | По умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
@@ -64,16 +67,16 @@ go run ./cmd/server
 | `crypto_key` | `-crypto-key` | `CRYPTO_KEY` | `""` | Путь к публичному RSA-ключу |
 | `rate_limit` | `-l` | `RATE_LIMIT` | `3` | Максимальное число параллельных отправок |
 
-Поля `report_interval`, `poll_interval` и `rate_limit` в JSON должны быть положительными.
+Интервалы `report_interval`, `poll_interval` и число `rate_limit` должны быть положительными во всех источниках конфигурации.
 
 ```sh
-go run ./cmd/agent -config config/agent.json
-go run ./cmd/agent -c config/agent.json -r 1 -l 5
+go run ./cmd/agent -config config/agent.example.json
+go run ./cmd/agent -c config/agent.example.json -r 1 -l 5
 ```
 
 В отдельном терминале PowerShell:
 
 ```powershell
-$env:CONFIG = "config/agent.json"
+$env:CONFIG = "config/agent.example.json"
 go run ./cmd/agent
 ```

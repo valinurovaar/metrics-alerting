@@ -63,28 +63,27 @@ func (cryptoReadError) Read([]byte) (int, error) {
 }
 
 func TestDecryptMiddlewarePassesUnmarkedRequests(t *testing.T) {
-	for _, key := range []*rsa.PrivateKey{nil, cryptoTestKey(t, 0)} {
-		body := &cryptoTrackedBody{Reader: strings.NewReader("plain request")}
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req.Body = body
-		req.Header.Set("Content-Type", "text/plain")
-		called := false
-		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			called = true
-			if r.Body != body || body.closed {
-				t.Error("unmarked request body was replaced or closed")
-			}
-			data, err := io.ReadAll(r.Body)
-			if err != nil || string(data) != "plain request" {
-				t.Errorf("plain request body = %q, %v", data, err)
-			}
-			w.WriteHeader(http.StatusNoContent)
-		})
-		response := httptest.NewRecorder()
-		DecryptMiddleware(key)(next).ServeHTTP(response, req)
-		if !called || response.Code != http.StatusNoContent {
-			t.Errorf("unmarked request called/status = %t/%d, want true/204", called, response.Code)
+	key := cryptoTestKey(t, 0)
+	body := &cryptoTrackedBody{Reader: strings.NewReader("plain request")}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Body = body
+	req.Header.Set("Content-Type", "text/plain")
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if r.Body != body || body.closed {
+			t.Error("unmarked request body was replaced or closed")
 		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil || string(data) != "plain request" {
+			t.Errorf("plain request body = %q, %v", data, err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	response := httptest.NewRecorder()
+	DecryptMiddleware(key)(next).ServeHTTP(response, req)
+	if !called || response.Code != http.StatusNoContent {
+		t.Errorf("unmarked request called/status = %t/%d, want true/204", called, response.Code)
 	}
 }
 
@@ -144,7 +143,6 @@ func TestDecryptMiddlewareRejectsInvalidRequests(t *testing.T) {
 		nilBody   bool
 		readError bool
 	}{
-		{name: "missing key", algorithm: encryption.Algorithm, data: ciphertext},
 		{name: "wrong key", key: cryptoTestKey(t, 1), algorithm: encryption.Algorithm, data: ciphertext},
 		{name: "tampered", key: key, algorithm: encryption.Algorithm, data: tampered},
 		{name: "truncated", key: key, algorithm: encryption.Algorithm, data: ciphertext[:len(ciphertext)-1]},
@@ -281,6 +279,77 @@ func TestInvalidEncryptedBatchDoesNotChangeStorage(t *testing.T) {
 				t.Errorf("invalid encrypted batch changed storage: %v, %v", all, err)
 			}
 		})
+	}
+}
+
+func TestUpdateBodySizeBoundary(t *testing.T) {
+	router := NewMetricsServer(storage.NewMemStorage(), zap.NewNop()).Routes()
+	data := bytes.Repeat([]byte(" "), maxRequestBytes+1)
+	copy(data, `{"id":"Alloc","type":"gauge","value":42}`)
+	for _, test := range []struct{ size, want int }{
+		{maxRequestBytes, http.StatusOK},
+		{maxRequestBytes + 1, http.StatusRequestEntityTooLarge},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/update/", bytes.NewReader(data[:test.size]))
+		req.ContentLength = -1
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != test.want {
+			t.Errorf("body of %d bytes: status = %d, want %d", test.size, response.Code, test.want)
+		}
+	}
+}
+
+func TestRoutesLimitRequestBodies(t *testing.T) {
+	body := bytes.Repeat([]byte(" "), maxRequestBytes+2)
+	for _, test := range []struct {
+		name                string
+		sign, encrypt, gzip bool
+	}{
+		{name: "plain"},
+		{name: "hash", sign: true},
+		{name: "encrypted", encrypt: true},
+		{name: "decompressed", gzip: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := NewMetricsServer(storage.NewMemStorage(), zap.NewNop())
+			data := body
+			if test.gzip {
+				data = cryptoCompressed(t, body)
+			}
+			reader := bytes.NewReader(data)
+			req := httptest.NewRequest(http.MethodPost, "/updates/", reader)
+			req.ContentLength = -1
+			if test.sign {
+				server.SetKey("secret")
+			}
+			if test.encrypt {
+				server.SetCryptoKey(cryptoTestKey(t, 0))
+				req.Header.Set(encryption.Header, encryption.Algorithm)
+			}
+			if test.gzip {
+				req.Header.Set("Content-Encoding", "gzip")
+			}
+			response := httptest.NewRecorder()
+			server.Routes().ServeHTTP(response, req)
+			if response.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413: %s", response.Code, response.Body)
+			}
+			if !test.gzip && reader.Len() == 0 {
+				t.Error("read past the byte needed to detect overflow")
+			}
+		})
+	}
+}
+
+func TestRoutesSkipDecryptionWithoutKey(t *testing.T) {
+	server := NewMetricsServer(storage.NewMemStorage(), zap.NewNop())
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(encryption.Header, encryption.Algorithm)
+	response := httptest.NewRecorder()
+	server.Routes().ServeHTTP(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status without private key = %d, want 200", response.Code)
 	}
 }
 

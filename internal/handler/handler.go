@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"html/template"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -68,8 +67,11 @@ func NewMetricsServer(s storage.Storage, logger *zap.Logger, database ...Databas
 func (s *MetricsServer) Routes() chi.Router {
 	r := chi.NewRouter()
 
+	r.Use(limitRequestBody)
 	r.Use(HashMiddleware(s.key))
-	r.Use(DecryptMiddleware(s.cryptoKey))
+	if s.cryptoKey != nil {
+		r.Use(DecryptMiddleware(s.cryptoKey))
+	}
 	r.Use(GzipMiddleware)
 	r.Use(LoggingMiddleware(s.logger))
 
@@ -145,14 +147,8 @@ func (s *MetricsServer) auditMetrics(r *http.Request, metrics []model.Metrics) {
 // failures yield 500.
 func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Request) {
 	var metrics []model.Metrics
-	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&metrics); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
-		return
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &metrics); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 	for _, metric := range metrics {
@@ -257,8 +253,8 @@ func (s *MetricsServer) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var metric model.Metrics
 
-	if err := json.NewDecoder(r.Body).Decode(&metric); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &metric); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 
@@ -344,8 +340,8 @@ func (s *MetricsServer) GetValueHandler(w http.ResponseWriter, r *http.Request) 
 func (s *MetricsServer) PostValueJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var req model.Metrics
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &req); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 

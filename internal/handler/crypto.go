@@ -12,7 +12,7 @@ import (
 
 // DecryptMiddleware decrypts request bodies marked with encryption.Header.
 // Unmarked requests pass through unchanged, including when a key is configured.
-// Unknown algorithms, absent private keys, and invalid encrypted bodies produce
+// The key must be non-nil. Unknown algorithms and invalid encrypted bodies produce
 // a generic 400 response without invoking the next handler. The decrypted body
 // retains its original content type and encoding, so gzip must run afterwards.
 // Responses are not encrypted.
@@ -25,7 +25,7 @@ func DecryptMiddleware(key *rsa.PrivateKey) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if algorithm != encryption.Algorithm || key == nil || r.Body == nil {
+			if algorithm != encryption.Algorithm || r.Body == nil {
 				if r.Body != nil {
 					_ = r.Body.Close()
 				}
@@ -35,7 +35,7 @@ func DecryptMiddleware(key *rsa.PrivateKey) func(http.Handler) http.Handler {
 			ciphertext, err := io.ReadAll(r.Body)
 			_ = r.Body.Close()
 			if err != nil {
-				http.Error(w, "invalid encrypted request", http.StatusBadRequest)
+				requestBodyError(w, err, "invalid encrypted request")
 				return
 			}
 			plaintext, err := encryption.Decrypt(key, ciphertext)

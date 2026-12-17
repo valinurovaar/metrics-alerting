@@ -9,7 +9,6 @@ import (
 )
 
 // Agent contains the resolved settings for collecting and reporting metrics.
-// Intervals are durations so JSON can express periods shorter than one second.
 type Agent struct {
 	Address        string
 	ReportInterval time.Duration
@@ -19,22 +18,19 @@ type Agent struct {
 	RateLimit      int
 }
 
-type agentFile struct {
-	Address        string   `json:"address"`
-	ReportInterval Duration `json:"report_interval"`
-	PollInterval   Duration `json:"poll_interval"`
-	Key            string   `json:"key"`
-	CryptoKey      string   `json:"crypto_key"`
-	RateLimit      int      `json:"rate_limit"`
+// agentLayer uses pointers to distinguish absent settings from zero values.
+type agentLayer struct {
+	Address        *string   `json:"address"`
+	ReportInterval *duration `json:"report_interval"`
+	PollInterval   *duration `json:"poll_interval"`
+	Key            *string   `json:"key"`
+	CryptoKey      *string   `json:"crypto_key"`
+	RateLimit      *int      `json:"rate_limit"`
 }
 
-// ParseAgent resolves settings in order of increasing priority: defaults, JSON
-// file, explicitly supplied command-line flags, and nonempty environment values.
-// The JSON file is selected by CONFIG or the -c/-config aliases. Flag and
-// environment intervals retain their integer-seconds format; JSON uses duration
-// strings. Invalid numeric environment values emit a warning to output and keep
-// the lower-priority value. Flag errors and invalid files return an error.
-// A nil getenv ignores environment values; a nil output discards diagnostics.
+// ParseAgent resolves settings from defaults, JSON, explicit flags and the
+// environment, in increasing order of priority. Intervals in flags and the
+// environment are integer seconds. JSON intervals use Go duration strings.
 func ParseAgent(args []string, getenv func(string) string, output io.Writer) (Agent, error) {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
@@ -42,121 +38,115 @@ func ParseAgent(args []string, getenv func(string) string, output io.Writer) (Ag
 	if output == nil {
 		output = io.Discard
 	}
-	cfg := Agent{
-		Address:        "localhost:8080",
-		ReportInterval: 10 * time.Second,
-		PollInterval:   2 * time.Second,
-		RateLimit:      3,
+	defaults := agentLayer{
+		Address: valuePtr("localhost:8080"), ReportInterval: valuePtr(duration(10 * time.Second)),
+		PollInterval: valuePtr(duration(2 * time.Second)), Key: valuePtr(""),
+		CryptoKey: valuePtr(""), RateLimit: valuePtr(3),
 	}
 	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
 	flags.SetOutput(output)
-	flagValues := cfg
-	flags.StringVar(&flagValues.Address, "a", cfg.Address, "HTTP server address")
-	reportSeconds := flags.Int("r", 10, "Report interval in seconds")
-	pollSeconds := flags.Int("p", 2, "Poll interval in seconds")
-	flags.StringVar(&flagValues.Key, "k", cfg.Key, "Key for signing request bodies")
-	flags.StringVar(&flagValues.CryptoKey, "crypto-key", cfg.CryptoKey, "Path to the RSA public key PEM file for request encryption")
-	flags.IntVar(&flagValues.RateLimit, "l", cfg.RateLimit, "Maximum number of concurrent outgoing requests")
-	path := ConfigPath(flags)
+	var cli Agent
+	flags.StringVar(&cli.Address, "a", *defaults.Address, "HTTP server address")
+	report := flags.Int("r", 10, "Report interval in seconds")
+	poll := flags.Int("p", 2, "Poll interval in seconds")
+	flags.StringVar(&cli.Key, "k", "", "Key for signing request bodies")
+	flags.StringVar(&cli.CryptoKey, "crypto-key", "", "Path to the RSA public key PEM file for request encryption")
+	flags.IntVar(&cli.RateLimit, "l", 3, "Maximum number of concurrent outgoing requests")
+	path := configPath(flags)
 	if err := flags.Parse(args); err != nil {
 		return Agent{}, err
 	}
 	if flags.NArg() != 0 {
 		return Agent{}, fmt.Errorf("agent does not accept positional arguments")
 	}
-	if filename := SelectedPath(*path, getenv); filename != "" {
-		file := agentFile{
-			Address:        cfg.Address,
-			ReportInterval: Duration(cfg.ReportInterval),
-			PollInterval:   Duration(cfg.PollInterval),
-			Key:            cfg.Key,
-			CryptoKey:      cfg.CryptoKey,
-			RateLimit:      cfg.RateLimit,
-		}
-		if err := LoadJSON(filename, &file); err != nil {
-			return Agent{}, fmt.Errorf("load agent config: %w", err)
-		}
-		if file.ReportInterval <= 0 {
-			return Agent{}, fmt.Errorf("report_interval must be positive")
-		}
-		if file.PollInterval <= 0 {
-			return Agent{}, fmt.Errorf("poll_interval must be positive")
-		}
-		if file.RateLimit <= 0 {
-			return Agent{}, fmt.Errorf("rate_limit must be positive")
-		}
-		cfg = Agent{
-			Address:        file.Address,
-			ReportInterval: time.Duration(file.ReportInterval),
-			PollInterval:   time.Duration(file.PollInterval),
-			Key:            file.Key,
-			CryptoKey:      file.CryptoKey,
-			RateLimit:      file.RateLimit,
-		}
+	var file agentLayer
+	if err := loadJSON(selectedPath(*path, getenv), &file); err != nil {
+		return Agent{}, fmt.Errorf("load agent config: %w", err)
 	}
-	explicit := Visited(flags)
-	if explicit["a"] {
-		cfg.Address = flagValues.Address
+	if file.ReportInterval != nil && *file.ReportInterval <= 0 {
+		return Agent{}, fmt.Errorf("report_interval must be positive")
 	}
-	if explicit["r"] {
-		value, err := Seconds(*reportSeconds)
-		if err != nil {
-			return Agent{}, fmt.Errorf("invalid -r: %w", err)
+	if file.PollInterval != nil && *file.PollInterval <= 0 {
+		return Agent{}, fmt.Errorf("poll_interval must be positive")
+	}
+	if file.RateLimit != nil && *file.RateLimit <= 0 {
+		return Agent{}, fmt.Errorf("rate_limit must be positive")
+	}
+	var flagLayer, envLayer agentLayer
+	changed := visited(flags)
+	if changed["a"] {
+		flagLayer.Address = &cli.Address
+	}
+	if changed["k"] {
+		flagLayer.Key = &cli.Key
+	}
+	if changed["crypto-key"] {
+		flagLayer.CryptoKey = &cli.CryptoKey
+	}
+	if changed["l"] {
+		if cli.RateLimit <= 0 {
+			return Agent{}, fmt.Errorf("-l must be positive")
 		}
-		cfg.ReportInterval = value
-	}
-	if explicit["p"] {
-		value, err := Seconds(*pollSeconds)
-		if err != nil {
-			return Agent{}, fmt.Errorf("invalid -p: %w", err)
-		}
-		cfg.PollInterval = value
-	}
-	if explicit["k"] {
-		cfg.Key = flagValues.Key
-	}
-	if explicit["crypto-key"] {
-		cfg.CryptoKey = flagValues.CryptoKey
-	}
-	if explicit["l"] {
-		cfg.RateLimit = flagValues.RateLimit
-	}
-	if value := getenv("ADDRESS"); value != "" {
-		cfg.Address = value
+		flagLayer.RateLimit = &cli.RateLimit
 	}
 	for _, option := range []struct {
-		name  string
-		value *time.Duration
+		flag    string
+		seconds int
+		target  **duration
 	}{
-		{name: "REPORT_INTERVAL", value: &cfg.ReportInterval},
-		{name: "POLL_INTERVAL", value: &cfg.PollInterval},
+		{"r", *report, &flagLayer.ReportInterval},
+		{"p", *poll, &flagLayer.PollInterval},
 	} {
-		if value := getenv(option.name); value != "" {
-			seconds, err := strconv.Atoi(value)
-			if err == nil {
-				var duration time.Duration
-				duration, err = Seconds(seconds)
-				if err == nil {
-					*option.value = duration
-				}
-			}
+		if changed[option.flag] {
+			value, err := positiveDuration(option.seconds)
 			if err != nil {
-				fmt.Fprintf(output, "Warning: invalid %s %q, using current value %s\n", option.name, value, *option.value)
+				return Agent{}, fmt.Errorf("invalid -%s: %w", option.flag, err)
 			}
+			*option.target = valuePtr(value)
 		}
+	}
+	if value := getenv("ADDRESS"); value != "" {
+		envLayer.Address = &value
 	}
 	if value := getenv("KEY"); value != "" {
-		cfg.Key = value
+		envLayer.Key = &value
 	}
 	if value := getenv("CRYPTO_KEY"); value != "" {
-		cfg.CryptoKey = value
+		envLayer.CryptoKey = &value
 	}
-	if value := getenv("RATE_LIMIT"); value != "" {
-		if limit, err := strconv.Atoi(value); err == nil && limit > 0 {
-			cfg.RateLimit = limit
-		} else {
-			fmt.Fprintf(output, "Warning: invalid RATE_LIMIT %q, using current value %d\n", value, cfg.RateLimit)
+	for _, option := range []struct {
+		name   string
+		target **duration
+	}{
+		{"REPORT_INTERVAL", &envLayer.ReportInterval},
+		{"POLL_INTERVAL", &envLayer.PollInterval},
+	} {
+		if raw := getenv(option.name); raw != "" {
+			number, err := strconv.Atoi(raw)
+			if err != nil {
+				return Agent{}, fmt.Errorf("invalid %s %q: %w", option.name, raw, err)
+			}
+			value, err := positiveDuration(number)
+			if err != nil {
+				return Agent{}, fmt.Errorf("invalid %s %q: %w", option.name, raw, err)
+			}
+			*option.target = valuePtr(value)
 		}
 	}
-	return cfg, nil
+	if raw := getenv("RATE_LIMIT"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value <= 0 {
+			return Agent{}, fmt.Errorf("RATE_LIMIT must be a positive integer, got %q", raw)
+		}
+		envLayer.RateLimit = &value
+	}
+	merged, err := mergeSettings(defaults, file, flagLayer, envLayer)
+	if err != nil {
+		return Agent{}, err
+	}
+	return Agent{
+		Address: *merged.Address, ReportInterval: time.Duration(*merged.ReportInterval),
+		PollInterval: time.Duration(*merged.PollInterval), Key: *merged.Key,
+		CryptoKey: *merged.CryptoKey, RateLimit: *merged.RateLimit,
+	}, nil
 }

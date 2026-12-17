@@ -27,12 +27,12 @@ func agentTestDefaults() Agent {
 
 func TestParseAgentLayers(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		file     string
-		args     []string
-		env      map[string]string
-		want     Agent
-		warnings []string
+		name    string
+		file    string
+		args    []string
+		env     map[string]string
+		want    Agent
+		invalid bool
 	}{
 		{name: "defaults", want: agentTestDefaults()},
 		{
@@ -79,28 +79,26 @@ func TestParseAgentLayers(t *testing.T) {
 			want: Agent{Address: "flag:9001", ReportInterval: 1500 * time.Millisecond, PollInterval: 250 * time.Millisecond, Key: "file-secret", CryptoKey: "file-public.pem", RateLimit: 5},
 		},
 		{
-			name:     "invalid numeric environment warns and keeps lower values",
-			file:     `{"report_interval":"1500ms","poll_interval":"250ms","rate_limit":5}`,
-			args:     []string{"-p=8"},
-			env:      map[string]string{"REPORT_INTERVAL": "1s", "POLL_INTERVAL": "1.5", "RATE_LIMIT": "0"},
-			want:     Agent{Address: "localhost:8080", ReportInterval: 1500 * time.Millisecond, PollInterval: 8 * time.Second, RateLimit: 5},
-			warnings: []string{"invalid REPORT_INTERVAL", "invalid POLL_INTERVAL", "invalid RATE_LIMIT"},
+			name:    "invalid numeric environment is rejected",
+			file:    `{"report_interval":"1500ms","poll_interval":"250ms","rate_limit":5}`,
+			args:    []string{"-p=8"},
+			env:     map[string]string{"REPORT_INTERVAL": "1s", "POLL_INTERVAL": "1.5", "RATE_LIMIT": "0"},
+			invalid: true,
 		},
 		{
-			name:     "overflow environment warns and keeps lower values",
-			env:      map[string]string{"REPORT_INTERVAL": "9223372036854775807", "POLL_INTERVAL": "99999999999999999999999", "RATE_LIMIT": "-1"},
-			want:     agentTestDefaults(),
-			warnings: []string{"invalid REPORT_INTERVAL", "invalid POLL_INTERVAL", "invalid RATE_LIMIT"},
+			name:    "overflow environment is rejected",
+			env:     map[string]string{"REPORT_INTERVAL": "9223372036854775807", "POLL_INTERVAL": "99999999999999999999999", "RATE_LIMIT": "-1"},
+			invalid: true,
 		},
 		{
-			name: "nonpositive legacy flags retain setter fallback semantics",
-			args: []string{"-r=0", "-p=-1", "-l=0"},
-			want: Agent{Address: "localhost:8080", PollInterval: -time.Second},
+			name:    "nonpositive flags are rejected",
+			args:    []string{"-r=0", "-p=-1", "-l=0"},
+			invalid: true,
 		},
 		{
-			name: "nonpositive legacy environment intervals retain setter fallback semantics",
-			env:  map[string]string{"REPORT_INTERVAL": "0", "POLL_INTERVAL": "-1"},
-			want: Agent{Address: "localhost:8080", PollInterval: -time.Second, RateLimit: 3},
+			name:    "nonpositive environment intervals are rejected",
+			env:     map[string]string{"REPORT_INTERVAL": "0", "POLL_INTERVAL": "-1"},
+			invalid: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -110,18 +108,19 @@ func TestParseAgentLayers(t *testing.T) {
 			}
 			var diagnostics bytes.Buffer
 			cfg, err := ParseAgent(args, func(key string) string { return test.env[key] }, &diagnostics)
+			if test.invalid {
+				if err == nil {
+					t.Fatal("invalid configuration was accepted")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			if cfg != test.want {
 				t.Fatalf("config = %+v, want %+v", cfg, test.want)
 			}
-			for _, warning := range test.warnings {
-				if !strings.Contains(diagnostics.String(), warning) {
-					t.Errorf("missing warning %q in %q", warning, diagnostics.String())
-				}
-			}
-			if len(test.warnings) == 0 && diagnostics.Len() != 0 {
+			if diagnostics.Len() != 0 {
 				t.Errorf("unexpected diagnostics: %q", diagnostics.String())
 			}
 		})

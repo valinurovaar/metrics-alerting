@@ -9,13 +9,12 @@ import (
 	"flag"
 	"log"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"metrics-alerting/internal/agent"
 	"metrics-alerting/internal/buildinfo"
 	"metrics-alerting/internal/config"
 	"metrics-alerting/internal/encryption"
+	"metrics-alerting/internal/shutdown"
 )
 
 // Build metadata can be populated by the linker using -ldflags -X.
@@ -58,17 +57,10 @@ func main() {
 		cfg.RateLimit,
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-stop
-		log.Println("Agent: shutting down gracefully...")
-		cancel()
-	}()
-
-	a.Run(ctx)
+	ctx, stop := shutdown.NotifyContext(context.Background())
+	defer stop()
+	if err := a.Run(ctx); err != nil {
+		log.Fatalf("cannot finish agent delivery: %v", err)
+	}
+	log.Println("Agent stopped after sending pending metrics")
 }

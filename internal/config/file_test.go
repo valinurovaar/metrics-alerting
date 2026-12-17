@@ -25,7 +25,7 @@ func TestDurationUnmarshalJSON(t *testing.T) {
 		{`"-1s"`, -time.Second},
 	} {
 		t.Run(test.text, func(t *testing.T) {
-			var got Duration
+			var got duration
 			if err := json.Unmarshal([]byte(test.text), &got); err != nil || time.Duration(got) != test.want {
 				t.Fatalf("duration = %v, %v; want %v", time.Duration(got), err, test.want)
 			}
@@ -33,11 +33,11 @@ func TestDurationUnmarshalJSON(t *testing.T) {
 	}
 	for _, text := range []string{`null`, `1`, `true`, `{}`, `[]`, `""`, `"1"`, `"soon"`, `"999999999999h"`, `"1s`} {
 		t.Run("invalid "+text, func(t *testing.T) {
-			got := Duration(time.Minute)
+			got := duration(time.Minute)
 			if err := json.Unmarshal([]byte(text), &got); err == nil {
 				t.Fatal("accepted invalid duration")
 			}
-			if got != Duration(time.Minute) {
+			if got != duration(time.Minute) {
 				t.Fatal("invalid input changed duration")
 			}
 		})
@@ -48,7 +48,7 @@ func TestLoadJSON(t *testing.T) {
 	type options struct {
 		Address  string   `json:"address"`
 		Restore  bool     `json:"restore"`
-		Interval Duration `json:"interval"`
+		Interval duration `json:"interval"`
 	}
 	writeFile := func(t *testing.T, data string) string {
 		t.Helper()
@@ -59,28 +59,28 @@ func TestLoadJSON(t *testing.T) {
 		return filename
 	}
 	t.Run("partial object preserves existing values", func(t *testing.T) {
-		got := options{Address: "default:8080", Restore: true, Interval: Duration(time.Second)}
+		got := options{Address: "default:8080", Restore: true, Interval: duration(time.Second)}
 		filename := writeFile(t, `{"address":"file:9090","restore":false}`)
-		if err := LoadJSON(filename, &got); err != nil {
+		if err := loadJSON(filename, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got != (options{Address: "file:9090", Interval: Duration(time.Second)}) {
+		if got != (options{Address: "file:9090", Interval: duration(time.Second)}) {
 			t.Fatalf("loaded options = %+v", got)
 		}
 	})
 	t.Run("optional file", func(t *testing.T) {
 		got := options{Address: "default"}
-		if err := LoadJSON("", &got); err != nil || got.Address != "default" {
+		if err := loadJSON("", &got); err != nil || got.Address != "default" {
 			t.Fatalf("optional file = %+v, %v", got, err)
 		}
 	})
 	t.Run("missing file", func(t *testing.T) {
-		if err := LoadJSON(filepath.Join(t.TempDir(), "absent.json"), &options{}); err == nil {
+		if err := loadJSON(filepath.Join(t.TempDir(), "absent.json"), &options{}); err == nil {
 			t.Fatal("missing file was ignored")
 		}
 	})
 	t.Run("directory", func(t *testing.T) {
-		if err := LoadJSON(t.TempDir(), &options{}); err == nil {
+		if err := loadJSON(t.TempDir(), &options{}); err == nil {
 			t.Fatal("directory was accepted as file")
 		}
 	})
@@ -93,7 +93,7 @@ func TestLoadJSON(t *testing.T) {
 	} {
 		t.Run("invalid "+data, func(t *testing.T) {
 			filename := writeFile(t, data)
-			if err := LoadJSON(filename, &options{}); err == nil {
+			if err := loadJSON(filename, &options{}); err == nil {
 				t.Fatal("invalid configuration was accepted")
 			} else if !strings.Contains(err.Error(), strconv.Quote(filename)) {
 				t.Fatalf("error has no filename: %v", err)
@@ -118,11 +118,11 @@ func TestConfigPathAliasesAndEnvironment(t *testing.T) {
 	} {
 		flags := flag.NewFlagSet("test", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
-		filename := ConfigPath(flags)
+		filename := configPath(flags)
 		if err := flags.Parse(test.args); err != nil {
 			t.Fatal(err)
 		}
-		got := SelectedPath(*filename, func(name string) string {
+		got := selectedPath(*filename, func(name string) string {
 			if name != "CONFIG" {
 				t.Fatalf("unexpected environment lookup %s", name)
 			}
@@ -143,7 +143,7 @@ func TestVisitedRetainsExplicitZeroValues(t *testing.T) {
 	if err := flags.Parse([]string{"-restore=false", "-seconds=0", "-key="}); err != nil {
 		t.Fatal(err)
 	}
-	got := Visited(flags)
+	got := visited(flags)
 	if len(got) != 3 || !got["restore"] || !got["seconds"] || !got["key"] || got["address"] {
 		t.Fatalf("explicit flags = %v", got)
 	}
@@ -151,7 +151,7 @@ func TestVisitedRetainsExplicitZeroValues(t *testing.T) {
 
 func TestSeconds(t *testing.T) {
 	for _, value := range []int{0, 1, -1, 300} {
-		got, err := Seconds(value)
+		got, err := seconds(value)
 		if err != nil || got != time.Duration(value)*time.Second {
 			t.Errorf("Seconds(%d) = %v, %v", value, got, err)
 		}
@@ -162,12 +162,12 @@ func TestSeconds(t *testing.T) {
 	maxSeconds := int64(math.MaxInt64 / int64(time.Second))
 	minSeconds := int64(math.MinInt64 / int64(time.Second))
 	for _, value := range []int64{maxSeconds, minSeconds} {
-		if got, err := Seconds(int(value)); err != nil || got != time.Duration(value)*time.Second {
+		if got, err := seconds(int(value)); err != nil || got != time.Duration(value)*time.Second {
 			t.Errorf("Seconds(%d) = %v, %v", value, got, err)
 		}
 	}
 	for _, value := range []int64{maxSeconds + 1, minSeconds - 1, math.MaxInt64, math.MinInt64} {
-		if _, err := Seconds(int(value)); err == nil {
+		if _, err := seconds(int(value)); err == nil {
 			t.Errorf("Seconds(%d) overflow was accepted", value)
 		}
 	}

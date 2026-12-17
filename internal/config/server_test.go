@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"flag"
 	"io"
@@ -161,27 +160,23 @@ func TestServerStoreFileEnvironmentAlias(t *testing.T) {
 	}
 }
 
-func TestServerInvalidEnvironmentRetainsLowerPriorityValues(t *testing.T) {
+func TestServerRejectsInvalidEnvironment(t *testing.T) {
 	path := writeServerConfig(t, `{"restore":true, "store_interval":"500ms"}`)
-	for _, invalid := range []string{"invalid", "1s", "999999999999999999999999999", "9223372036854775807"} {
-		env := map[string]string{"STORE_INTERVAL": invalid, "RESTORE": "invalid"}
-		var warnings bytes.Buffer
-		cfg, err := ParseServer([]string{"-c", path}, func(name string) string { return env[name] }, &warnings)
-		if err != nil {
-			t.Fatal(err)
+	for _, env := range []map[string]string{
+		{"STORE_INTERVAL": "invalid"}, {"STORE_INTERVAL": "1s"},
+		{"STORE_INTERVAL": "999999999999999999999999999"},
+		{"STORE_INTERVAL": "9223372036854775807"},
+		{"STORE_INTERVAL": "-1"}, {"RESTORE": "invalid"},
+	} {
+		if _, err := ParseServer([]string{"-c", path, "-i=7", "-r=false"}, func(name string) string { return env[name] }, io.Discard); err == nil {
+			t.Errorf("invalid environment %v was accepted", env)
+		} else {
+			for name := range env {
+				if !strings.Contains(err.Error(), name) {
+					t.Errorf("error %v does not identify %s", err, name)
+				}
+			}
 		}
-		if cfg.StoreInterval != 500*time.Millisecond || !cfg.Restore {
-			t.Errorf("invalid env changed file settings: %+v", cfg)
-		}
-		if !strings.Contains(warnings.String(), "STORE_INTERVAL") || !strings.Contains(warnings.String(), "RESTORE") {
-			t.Errorf("missing invalid environment warnings: %s", &warnings)
-		}
-	}
-	// An invalid environment value must preserve an explicit flag as well.
-	env := map[string]string{"STORE_INTERVAL": "bad", "RESTORE": "bad"}
-	cfg := parseServerForTest(t, []string{"-c", path, "-i=7", "-r=false"}, env)
-	if cfg.StoreInterval != 7*time.Second || cfg.Restore {
-		t.Errorf("invalid env changed flag settings: %+v", cfg)
 	}
 }
 
