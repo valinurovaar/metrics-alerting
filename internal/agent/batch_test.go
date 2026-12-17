@@ -4,12 +4,16 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"metrics-alerting/internal/model"
+	"metrics-alerting/internal/retry"
 )
 
 func runReport(a *Agent, ctx context.Context) {
@@ -79,22 +83,25 @@ func TestReportEmptyBatch(t *testing.T) {
 }
 
 func TestReportPreservesCounters(t *testing.T) {
-	status := http.StatusInternalServerError
-	var a *Agent
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a := New("http://metrics.example")
+	a.retryPolicy = retry.Policy{Wait: func(context.Context, time.Duration) error { return nil }}
+	succeed := false
+	a.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if !succeed {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}
 		a.mu.Lock()
 		a.counters["C"]++ // Collection continues while the HTTP request is in flight.
 		a.mu.Unlock()
-		w.WriteHeader(status)
-	}))
-	defer srv.Close()
-	a = New(srv.URL)
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+	})
 	a.counters["C"] = 5
 	runReport(a, context.Background())
-	if a.counters["C"] != 6 {
+	if a.counters["C"] != 5 {
 		t.Fatalf("failed report lost counters: %d", a.counters["C"])
 	}
-	status = http.StatusOK
+	succeed = true
 	runReport(a, context.Background())
 	if a.counters["C"] != 1 {
 		t.Fatalf("successful report lost concurrent collection: %d", a.counters["C"])
