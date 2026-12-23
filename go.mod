@@ -3,6 +3,7 @@ module metrics-alerting
 go 1.26.4
 
 require (
+	dario.cat/mergo v1.0.2
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/go-chi/chi/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.17.0

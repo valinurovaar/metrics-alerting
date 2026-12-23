@@ -3,9 +3,9 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/rsa"
 	"encoding/json"
 	"html/template"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -22,14 +22,15 @@ import (
 const auditDeliveryTimeout = 5 * time.Second
 
 // MetricsServer serves HTTP endpoints for updating and reading metrics, listing
-// stored metrics, and checking database connectivity. Configure its key and audit
-// observer before serving requests.
+// stored metrics, and checking database connectivity. Configure its signing and
+// encryption keys and audit observer before serving requests.
 type MetricsServer struct {
-	storage  storage.Storage
-	logger   *zap.Logger
-	database DatabasePinger
-	key      string
-	auditor  audit.Observer
+	storage   storage.Storage
+	logger    *zap.Logger
+	database  DatabasePinger
+	key       string
+	cryptoKey *rsa.PrivateKey
+	auditor   audit.Observer
 }
 
 // DatabasePinger checks database connectivity for the /ping endpoint.
@@ -60,12 +61,17 @@ func NewMetricsServer(s storage.Storage, logger *zap.Logger, database ...Databas
 }
 
 // Routes returns the metric update, lookup, list, and database health routes with
-// HMAC, gzip, and logging middleware. Configure the signing key with SetKey before
-// calling Routes, since the returned router captures that key.
+// HMAC, optional decryption, gzip, and logging middleware. Configure both keys
+// before calling Routes, since the returned router captures them. HMAC verifies
+// the wire body before it is decrypted, and gzip then decompresses the plaintext.
 func (s *MetricsServer) Routes() chi.Router {
 	r := chi.NewRouter()
 
+	r.Use(limitRequestBody)
 	r.Use(HashMiddleware(s.key))
+	if s.cryptoKey != nil {
+		r.Use(DecryptMiddleware(s.cryptoKey))
+	}
 	r.Use(GzipMiddleware)
 	r.Use(LoggingMiddleware(s.logger))
 
@@ -91,6 +97,14 @@ func (s *MetricsServer) Routes() chi.Router {
 // An empty key disables signature verification and response signing.
 func (s *MetricsServer) SetKey(key string) {
 	s.key = key
+}
+
+// SetCryptoKey sets the RSA private key used by subsequently created routers to
+// decrypt marked requests. A nil key disables decryption; unmarked plaintext
+// requests remain supported. Configure the key before Routes, and do not mutate
+// it while requests are being served.
+func (s *MetricsServer) SetCryptoKey(key *rsa.PrivateKey) {
+	s.cryptoKey = key
 }
 
 // SetAuditor configures audit delivery before the server starts accepting requests.
@@ -133,14 +147,8 @@ func (s *MetricsServer) auditMetrics(r *http.Request, metrics []model.Metrics) {
 // failures yield 500.
 func (s *MetricsServer) UpdateBatchHandler(w http.ResponseWriter, r *http.Request) {
 	var metrics []model.Metrics
-	decoder := json.NewDecoder(r.Body)
-	if err := decoder.Decode(&metrics); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
-		return
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &metrics); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 	for _, metric := range metrics {
@@ -245,8 +253,8 @@ func (s *MetricsServer) UpdateHandler(w http.ResponseWriter, r *http.Request) {
 func (s *MetricsServer) UpdateJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var metric model.Metrics
 
-	if err := json.NewDecoder(r.Body).Decode(&metric); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &metric); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 
@@ -332,8 +340,8 @@ func (s *MetricsServer) GetValueHandler(w http.ResponseWriter, r *http.Request) 
 func (s *MetricsServer) PostValueJSONHandler(w http.ResponseWriter, r *http.Request) {
 	var req model.Metrics
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "invalid JSON", http.StatusBadRequest)
+	if err := decodeRequestJSON(r.Body, &req); err != nil {
+		requestBodyError(w, err, "invalid JSON")
 		return
 	}
 

@@ -102,7 +102,11 @@ func BenchmarkMemStorageSave(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.Cleanup(store.Close)
+	b.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			b.Fatal(err)
+		}
+	})
 	if err := store.UpdateBatch(context.Background(), benchmarkMetrics(100)); err != nil {
 		b.Fatal(err)
 	}

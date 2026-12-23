@@ -33,16 +33,16 @@ func GzipMiddleware(next http.Handler) http.Handler {
 
 			gzipReader, err := gzip.NewReader(r.Body)
 			if err != nil {
-				http.Error(w, "invalid gzip body", http.StatusBadRequest)
+				requestBodyError(w, err, "invalid gzip body")
 				return
 			}
 
 			defer gzipReader.Close()
 
-			r.Body = &gzipBody{
+			r.Body = http.MaxBytesReader(w, &gzipBody{
 				Reader: gzipReader,
 				Closer: r.Body,
-			}
+			}, maxRequestBytes)
 
 			r.ContentLength = -1
 			r.Header.Del("Content-Encoding")
